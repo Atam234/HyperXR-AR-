@@ -1,0 +1,476 @@
+package com.hypermagic.clear
+
+import android.app.Activity
+import android.content.Intent
+import android.graphics.SurfaceTexture
+import android.net.Uri
+import android.opengl.GLSurfaceView
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.util.Log
+import android.view.InputDevice
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.View
+import android.view.WindowInsets
+import android.view.WindowInsetsController
+import android.view.WindowManager
+import com.hyperxr.assistant.LocalStep
+import com.hyperxr.assistant.PageCommands
+import com.hyperxr.assistant.RuntimeSnapshot
+import com.hyperxr.assistant.WindowAction
+import com.hyperxr.browser.UrlInput
+import com.hyperxr.math.Quat
+import com.hyperxr.math.Vec3
+import com.hyperxr.viewers.ViewerCatalog
+import com.hyperxr.voice.VoiceCommand
+import com.hyperxr.voice.VoiceCommands
+import org.json.JSONObject
+import javax.microedition.khronos.egl.EGL10
+import javax.microedition.khronos.egl.EGLConfig
+import javax.microedition.khronos.egl.EGLDisplay
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.hypot
+import kotlin.math.max
+
+/** The AR view: the room, one large window, and a bar of buttons under it, used by looking, by the headset's button or by voice. */
+class ArActivity : Activity() {
+    private enum class Mode { HOME, PAGE, MOVIE }
+
+    private lateinit var prefs: Prefs
+    private lateinit var head: Head
+    private lateinit var eye: Eye
+    private lateinit var gl: GLSurfaceView
+    private lateinit var renderer: Renderer
+    private lateinit var page: Page
+    private lateinit var movie: Movie
+    private lateinit var voice: Voice
+    private val ui = Handler(Looper.getMainLooper())
+    private val scene = Scene()
+    private val home = Scene.Item(Sheet(1024, 580)); private val dock = Scene.Item(Sheet(1024, 268)); private val keys = Scene.Item(Sheet(1024, 430))
+
+    // written on the UI thread, read while drawing
+    @Volatile private var mode = Mode.HOME
+    @Volatile private var typing = false
+    @Volatile private var theater = false
+    @Volatile private var size = 1f
+    @Volatile private var view = 0
+    @Volatile private var look = true
+    @Volatile private var aspect = 4f / 3f
+    @Volatile private var pressed = false
+    @Volatile private var lastUsed = 0L
+    private var note = ""; private var cameraTexture: SurfaceTexture? = null
+    private var resumed = false
+
+    override fun onCreate(b: Bundle?) {
+        super.onCreate(b)
+        prefs = Prefs(this); size = prefs.size; view = prefs.view; look = prefs.lookToClick
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        if (Build.VERSION.SDK_INT >= 28) window.attributes = window.attributes.apply { layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES }
+        head = Head(this, debuggable && intent.getBooleanExtra("cam", false)); eye = Eye(this, head); voice = Voice(this)
+        page = Page(this, ::say) { on -> theater = on; bar() }
+        movie = Movie(this, { aspect = movie.aspect; bar() }, ::say)
+        scene.items += listOf(home, dock, keys)
+        renderer = Renderer(scene, ::frame) { c, p, m -> runOnUiThread { surfaces(c, p, m) } }
+        gl = GLSurfaceView(this).apply {
+            setEGLContextClientVersion(3)
+            setEGLConfigChooser(Smooth())
+            preserveEGLContextOnPause = true
+            setRenderer(renderer)
+        }
+        setContentView(gl)
+        gl.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ -> optics(v.width) }
+        drawHome(); bar(); drawKeys()
+        intent.data?.let { playVideo(it) }
+        test(intent)
+    }
+
+    /** Edges smoothed by the GPU itself, which costs little on phone chips. */
+    private class Smooth : GLSurfaceView.EGLConfigChooser {
+        override fun chooseConfig(egl: EGL10, d: EGLDisplay): EGLConfig {
+            for (samples in listOf(4, 2, 0)) {
+                val want = intArrayOf(EGL10.EGL_RED_SIZE, 8, EGL10.EGL_GREEN_SIZE, 8, EGL10.EGL_BLUE_SIZE, 8, EGL10.EGL_RENDERABLE_TYPE, 0x40,
+                    EGL10.EGL_SAMPLE_BUFFERS, if (samples > 0) 1 else 0, EGL10.EGL_SAMPLES, samples, EGL10.EGL_NONE)
+                val out = arrayOfNulls<EGLConfig>(1); val n = IntArray(1)
+                if (egl.eglChooseConfig(d, want, out, 1, n) && n[0] > 0) return out[0]!!
+            }
+            error("No OpenGL ES 3 screen")
+        }
+    }
+
+    private fun optics(width: Int) {
+        val m = resources.displayMetrics
+        // some phones report nonsense here; then the density Android uses is closer
+        val dpi = if (m.xdpi in m.densityDpi * 0.6f..m.densityDpi * 1.6f) m.xdpi else m.densityDpi.toFloat()
+        val v = ViewerCatalog.byId(prefs.viewer) ?: ViewerCatalog.all.first()
+        renderer.pxPerMm = dpi / 25.4f; renderer.realWidth = width; renderer.eyesMm = prefs.eyes
+        renderer.lens = Lens(v.k1, v.k2, v.screenToLensMm)
+    }
+
+    private fun surfaces(c: SurfaceTexture, p: SurfaceTexture, m: SurfaceTexture) {
+        cameraTexture = c; page.attach(p); movie.attach(m)
+        if (resumed) { eye.stop(); eye.start(c, view < 2) }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        resumed = true; hideBars()
+        val d = if (Build.VERSION.SDK_INT >= 30) display else @Suppress("DEPRECATION") windowManager.defaultDisplay
+        head.rotation = d?.rotation ?: 1; scene.turned = head.rotation == 3
+        head.start(); gl.onResume(); page.resume()
+        cameraTexture?.let { eye.start(it, view < 2) }
+        ui.postDelayed({ eye.error?.let { say(it) } }, 6000)
+        lastUsed = SystemClock.uptimeMillis()
+    }
+    override fun onPause() {
+        resumed = false; voice.cancel(); movie.play(false); page.pause()
+        eye.stop(); head.stop(); gl.onPause()
+        super.onPause()
+    }
+    override fun onDestroy() {
+        ui.removeCallbacksAndMessages(null)
+        voice.cancel(); movie.close(); page.close(); eye.shutdown(); head.shutdown()
+        super.onDestroy()
+    }
+    override fun onNewIntent(i: Intent) { super.onNewIntent(i); i.data?.let { playVideo(it) }; test(i) }
+    private val debuggable get() = applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
+    /** Test builds: adb types what would be said, or presses a button. */
+    private fun test(i: Intent) {
+        if (!debuggable) return
+        nap = i.getIntExtra("nap", nap.toInt()).toLong()
+        i.getStringExtra("say")?.let { command(it) }; i.getStringExtra("press")?.let { press(it) }; i.getStringExtra("open")?.let { openPage(it) }
+        Log.i(TAG, "fps %.0f, quality %d, byCamera %s, camera %s, error %s, yaw %.1f, seen %d, lost %d, placed %s".format(fps, renderer.quality, head.byCamera, eye.size, eye.error, Math.toDegrees(head.yaw.toDouble()), head.frames, head.lost, placing.done))
+    }
+    /** Test builds: time (ms) to leave the slow emulator between frames. */
+    @Volatile private var nap = 0L
+    override fun onWindowFocusChanged(on: Boolean) { super.onWindowFocusChanged(on); if (on) hideBars() }
+
+    private fun hideBars() {
+        if (Build.VERSION.SDK_INT >= 30) window.insetsController?.let {
+            it.hide(WindowInsets.Type.systemBars()); it.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        } else @Suppress("DEPRECATION") {
+            window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+        }
+    }
+
+    // ------------------------------------------------------------------ drawing (GL thread)
+    private val dir = Vec3(); private val then = Quat(); private val back = Quat(); private var thenStamp = 0L; private var haveThen = false
+    private val buttonLook = Dwell(900f); private val settle = Dwell(350f); private val pageLook = Dwell(900f)
+    private class Armed(val a: Float, val y: Float)
+    @Volatile private var armed: Armed? = null
+    private var lastA = 0f; private var lastY = 0f; private var movedAt = 0L
+    private var lastNs = 0L; private var slowSum = 0f; private var slowN = 0; private var slowRuns = 0; private var warm = 0
+    private var dockAlpha = 1f; private var cursor = 1f
+    @Volatile var fps = 0f; private set
+
+    private val placing = Placing(); private var guardA = 0f; private var guardY = 0f; private var guardMode: Mode? = null; private var guarded = true
+
+    private fun frame(r: Renderer) {
+        val t = System.nanoTime(); val dt = if (lastNs == 0L) 0.016f else ((t - lastNs) / 1e9f).coerceIn(0.001f, 0.2f); lastNs = t
+        if (nap > 0) Thread.sleep(nap) else pace(dt)
+        head.pose(scene.head)
+        val showCamera = view < 2
+        scene.zoom = if (showCamera) ZOOM else 1f
+        scene.camera = showCamera; scene.light = if (view == 1) 0.4f else 1f
+        r.camTanX = eye.tanX; r.camTanY = eye.tanY
+        if (r.camera.has) {
+            if (r.camera.stamp != thenStamp) { thenStamp = r.camera.stamp; haveThen = head.poseAt(eye.takenAt(thenStamp), then) }
+            if (haveThen) scene.head.conjugate(back).mul(then, r.camTurn).normalize() else r.camTurn.identity()
+        }
+
+        val m = mode; val z = 1f / scene.zoom; val big = m == Mode.MOVIE || theater
+        val asp = if (m == Mode.MOVIE) aspect else if (theater) 16f / 9f else if (m == Mode.HOME) 1024f / 580f else 4f / 3f
+        var w = (if (big) 1.45f else if (m == Mode.HOME) 1f else 1.2f) * size; var h = w / asp
+        val tallest = 1.05f * size; if (h > tallest) { w *= tallest / h; h = tallest }
+        val mid = if (big) 0.06f else 0.12f
+        fun put(a: Area, width: Float, top: Float, bottom: Float) { a.yaw = 0f; a.width = width * z; a.top = top * z; a.bottom = bottom * z }
+        put(scene.area, w, mid + h / 2, mid - h / 2); put(home.area, w, mid + h / 2, mid - h / 2)
+        val under = mid - h / 2 - 0.03f
+        put(dock.area, 1f, under, under - 268f / 1024f); put(keys.area, 1f, under, under - 430f / 1024f)
+        scene.window = when (m) { Mode.HOME -> 0; Mode.PAGE -> 1; Mode.MOVIE -> 2 }
+        home.on = m == Mode.HOME; keys.on = typing; dock.on = !typing
+
+        // where the middle of the view points
+        scene.head.rotate(dir.set(0f, 0f, -1f), dir)
+        val a = atan2(dir.x, -dir.z); val y = dir.y / max(hypot(dir.x, dir.z), 0.05f)
+        val now = SystemClock.uptimeMillis()
+        if (!placing.done) {
+            head.recenter()
+            val yaw = head.yaw
+            val q = scene.head
+            val roll = atan2(2 * (q.x * q.y + q.w * q.z), 1 - 2 * (q.x * q.x + q.z * q.z))
+            placing.update(yaw, atan2(y, 1f), roll, dt * 1000); lastUsed = now
+        }
+        // what happens to be in the middle when a screen opens is not pressed: the look has to move first
+        if (guardMode != m || !placing.done) { guardMode = m; guardA = a; guardY = y; guarded = true }
+        if (guarded && abs(a - guardA) + abs(y - guardY) > 0.06f * z) guarded = false
+        if (abs(a - lastA) + abs(y - lastY) > 0.03f * z) { lastA = a; lastY = y; movedAt = now }
+
+        val item = scene.items.firstOrNull { it.on && it.area.contains(a, y) && it.alpha > 0.15f }
+        val button = item?.sheet?.hit(item.area.u(a), item.area.v(y))
+        val onWindow = m == Mode.PAGE && item == null && scene.area.contains(a, y)
+        scene.markOn = button != null
+        if (button != null && item != null) {
+            val g = item.area; val s = item.sheet; val b = button.box; val th = g.top - g.bottom
+            scene.mark.yaw = g.yaw + (b.centerX() / s.w - 0.5f) * g.width; scene.mark.width = b.width() / s.w * g.width
+            scene.mark.top = g.top - b.top / s.h * th; scene.mark.bottom = g.top - b.bottom / s.h * th
+        }
+        val click = pressed; pressed = false
+        var turn = 0f
+        if (click) {
+            lastUsed = now; buttonLook.clear(); pageLook.clear(); settle.clear(); armed = null
+            if (button != null) act(button.id) else if (onWindow) tapPage(a, y) else if (m == Mode.MOVIE && scene.area.contains(a, y)) act("play")
+        } else if (look && !guarded) {
+            if (buttonLook.update(button?.id, a, y, 1f, dt * 1000)) { lastUsed = now; act(button!!.id) }
+            turn = buttonLook.progress
+            val reach = 0.022f * z
+            if (settle.update(if (onWindow && !theater) "page" else null, a, y, reach, dt * 1000)) probe(a, y)
+            armed?.let { if (!onWindow || abs(it.a - a) > reach * 1.6f || abs(it.y - y) > reach * 1.6f) armed = null }
+            if (pageLook.update(armed, a, y, reach * 1.6f, dt * 1000)) { armed = null; tapPage(a, y) }
+            turn = max(turn, pageLook.progress)
+        }
+        scene.cursorA = a; scene.cursorY = y; scene.progress = turn
+        val busy = button != null || now - movedAt < 2500 || turn > 0f
+        cursor += ((if (busy && !(big && item == null)) 1f else 0f) - cursor) * (dt * 6f).coerceAtMost(1f); scene.cursor = cursor
+
+        // the bar steps back while something is watched
+        val near = abs(a) < 0.62f * z && y < dock.area.top + 0.05f * z && y > dock.area.bottom - 0.15f * z
+        val want = if (m == Mode.HOME || near || now - lastUsed < 3500) 1f else if (big) 0f else 0.3f
+        dockAlpha += (want - dockAlpha) * (dt * 5f).coerceAtMost(1f); dock.alpha = dockAlpha
+    }
+
+    /**
+     * Keeps the picture smooth: only when the phone cannot hold it is less work done per pixel. The
+     * resolution always stays that of the screen.
+     */
+    private fun pace(dt: Float) {
+        fps += (1f / dt - fps) * 0.05f
+        if (warm++ < 300) return   // the first seconds are always uneven
+        slowSum += dt; slowN++
+        if (slowN < 150) return
+        val avg = slowSum / slowN; slowSum = 0f; slowN = 0
+        slowRuns = if (avg > 1f / 42f) slowRuns + 1 else 0
+        if (slowRuns < 2 || renderer.quality == 0) return
+        slowRuns = 0; warm = 180; renderer.quality--
+        Log.i(TAG, "quality ${renderer.quality} at ${1 / avg} fps")
+    }
+
+    private fun tapPage(a: Float, y: Float) {
+        val u = scene.area.u(a); val v = scene.area.v(y)
+        lastUsed = SystemClock.uptimeMillis()
+        ui.post { page.tap(u, v); ui.postDelayed({ checkField() }, 700) }
+    }
+    private fun probe(a: Float, y: Float) { val u = scene.area.u(a); val v = scene.area.v(y); ui.post { page.reacts(u, v) { if (it) armed = Armed(a, y) } } }
+    private fun act(id: String) { ui.post { press(id) } }
+
+    // ------------------------------------------------------------------ buttons (UI thread)
+    private fun press(id: String) {
+        Log.i(TAG, "press $id")
+        when {
+            id.startsWith("web:") -> TILES.firstOrNull { it.id == id }?.let { openPage(it.url) }
+            id.startsWith("video:") -> prefs.videos.getOrNull(id.removePrefix("video:").toInt())?.let { playVideo(Uri.parse(it.first)) }
+            id.startsWith("key:") -> page.type(id.removePrefix("key:"))
+            else -> when (id) {
+                "home" -> goHome()
+                "back" -> if (!page.back()) goHome()
+                "up" -> page.scroll(false)
+                "down" -> page.scroll(true)
+                "voice" -> listen()
+                "keys" -> { typing = true }
+                "hide" -> { typing = false }
+                "space" -> page.type(" ")
+                "del" -> page.key(KeyEvent.KEYCODE_DEL)
+                "clear" -> page.clearText()
+                "enter" -> { page.key(KeyEvent.KEYCODE_ENTER); typing = false }
+                "smaller" -> { size = (size - 0.1f).coerceAtLeast(0.7f); prefs.size = size }
+                "bigger" -> { size = (size + 0.1f).coerceAtMost(1.4f); prefs.size = size }
+                "view" -> setView((view + 1) % 3)
+                "center" -> head.recenter()
+                "play" -> { movie.toggle() }
+                "less" -> movie.skip(-10_000)
+                "more" -> movie.skip(10_000)
+            }
+        }
+    }
+
+    private fun setView(v: Int) { view = v; prefs.view = v; eye.show(v < 2); bar() }
+    private fun goHome() { run++; movie.close(); page.pause(); typing = false; mode = Mode.HOME; theater = false; drawHome(); bar() }
+
+    private fun openPage(url: String) { movie.close(); page.resume(); mode = Mode.PAGE; typing = false; page.open(url); bar() }
+    private fun playVideo(u: Uri) { page.pause(); typing = false; aspect = 16f / 9f; mode = Mode.MOVIE; movie.open(u); bar() }
+
+    /** A text field took the focus: the keyboard comes by itself. */
+    private fun checkField() { if (mode == Mode.PAGE) page.find(JSONObject().put("op", "field")) { if (it?.optBoolean("focused") == true) typing = true } }
+
+    private fun say(t: String) {
+        Log.i(TAG, "say $t")
+        note = t; lastUsed = SystemClock.uptimeMillis(); bar()
+        ui.removeCallbacks(quiet); ui.postDelayed(quiet, 7000)
+    }
+    private val quiet = Runnable { note = ""; bar() }
+
+    private fun drawHome() {
+        val cells = TILES.map { it.id to it.name } + prefs.videos.take(3).mapIndexed { i, v -> "video:$i" to v.second }
+        home.sheet.draw(Sheet.grid(cells, 3, 40f, 140f, 984f, 545f), "HyperMagic Clear", if (look) "Look at a button until the ring closes" else "Look at a button and press the headset's button", big = true)
+    }
+
+    private fun bar() {
+        val v = "view" to listOf("Camera", "Dim", "Dark")[view]
+        val cells = when (mode) {
+            Mode.HOME -> listOf("voice" to "Voice", v, "center" to "Center", "smaller" to "Smaller", "bigger" to "Bigger")
+            Mode.PAGE -> listOf("home" to "Home", "back" to "Back", "up" to "Up", "down" to "Down", "voice" to "Voice", "keys" to "Keyboard", v, "center" to "Center", "smaller" to "Smaller", "bigger" to "Bigger")
+            Mode.MOVIE -> listOf("home" to "Home", "less" to "− 10 s", "play" to if (movie.playing) "Pause" else "Play", "more" to "+ 10 s", "voice" to "Voice", v, "center" to "Center", "smaller" to "Smaller", "bigger" to "Bigger")
+        }
+        dock.sheet.draw(Sheet.grid(cells, 5, 24f, 60f, 1000f, 248f), note = note, strong = setOf("voice"))
+    }
+
+    private fun drawKeys() {
+        val rows = listOf("1234567890", "qwertyuiop", "asdfghjkl@", "zxcvbnm.-_").flatMap { r -> r.map { "key:$it" to it.toString() } }
+        keys.sheet.draw(Sheet.grid(rows, 10, 20f, 18f, 1004f, 330f, gap = 8f) +
+            Sheet.grid(listOf("hide" to "Hide", "clear" to "Clear", "space" to "Space", "del" to "Delete", "enter" to "Enter"), 5, 20f, 340f, 1004f, 412f, gap = 8f), strong = setOf("enter"))
+    }
+
+    // ------------------------------------------------------------------ the headset's button, controllers, keyboards
+    override fun dispatchTouchEvent(e: MotionEvent): Boolean { if (e.actionMasked == MotionEvent.ACTION_DOWN) pressed = true; return true }
+    override fun dispatchGenericMotionEvent(e: MotionEvent): Boolean {
+        if (e.actionMasked == MotionEvent.ACTION_BUTTON_PRESS) pressed = true
+        if (e.actionMasked == MotionEvent.ACTION_SCROLL && mode == Mode.PAGE) page.scroll(e.getAxisValue(MotionEvent.AXIS_VSCROLL) < 0)
+        return true
+    }
+    override fun dispatchKeyEvent(e: KeyEvent): Boolean {
+        when (e.keyCode) {
+            KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_BUTTON_R1, KeyEvent.KEYCODE_BUTTON_R2, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_HEADSETHOOK -> { if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0) pressed = true; return true }
+            KeyEvent.KEYCODE_BUTTON_B -> { if (e.action == KeyEvent.ACTION_DOWN) press("back"); return true }
+            KeyEvent.KEYCODE_BUTTON_Y -> { if (e.action == KeyEvent.ACTION_DOWN) press("voice"); return true }
+            KeyEvent.KEYCODE_BUTTON_START -> { if (e.action == KeyEvent.ACTION_DOWN) press("center"); return true }
+        }
+        if (mode == Mode.PAGE && e.source and InputDevice.SOURCE_KEYBOARD == InputDevice.SOURCE_KEYBOARD && (e.isPrintingKey || e.keyCode in EDIT)) { page.hardwareKey(e); return true }
+        return super.dispatchKeyEvent(e)
+    }
+
+    // ------------------------------------------------------------------ voice
+    private fun listen() {
+        if (voice.listening) return
+        run++
+        val was = movie.playing; movie.play(false)
+        say("Listening…"); ui.removeCallbacks(quiet)
+        voice.listen { text, why -> if (was) movie.play(true); if (text.isNullOrBlank()) say(why) else command(text) }
+    }
+
+    private fun snapshot() = RuntimeSnapshot(apps = TILES.map { VoiceCommands.Named(it.id, it.name) })
+
+    fun command(text: String) {
+        say("“$text”")
+        val steps = PageCommands.parse(text, snapshot(), if (mode == Mode.PAGE) page.url else "")
+        if (steps == null) say("Try: “Open YouTube”, “Search for SpongeBob”, “Click the first video”") else steps(steps, 0, ++run, false)
+    }
+
+    /** Changes when something else is asked, which ends the steps still waiting. */
+    private var run = 0
+
+    private fun steps(all: List<LocalStep>, i: Int, id: Int, fresh: Boolean) {
+        if (id != run || i >= all.size) return
+        val more = i < all.lastIndex
+        fun next(waitMs: Long) = ui.postDelayed({ steps(all, i + 1, id, false) }, waitMs).let { }
+        fun nextPage() { if (more) loaded(id, SystemClock.uptimeMillis()) { steps(all, i + 1, id, true) } }
+        fun press(q: JSONObject, lost: () -> Unit) {
+            if (mode != Mode.PAGE) return say("Open a page first, for example: “Open YouTube”")
+            look(q, id, SystemClock.uptimeMillis() + if (fresh) 20_000 else 5_000) { r ->
+                if (r == null) return@look lost()
+                page.tap(r.optDouble("x").toFloat(), r.optDouble("y").toFloat()); say("Pressed “${r.optString("name")}”"); nextPage()
+            }
+        }
+        when (val s = all[i]) {
+            is LocalStep.Page -> { openPage(s.url); say("Opening ${s.what}"); nextPage() }
+            is LocalStep.Launcher -> {
+                when (val c = s.cmd) {
+                    is VoiceCommand.OpenApp -> { press(c.appId); say("Opening ${c.title}"); return nextPage() }
+                    is VoiceCommand.Search -> { openPage(UrlInput.resolve(c.query)); say("Searching for “${c.query}”"); return nextPage() }
+                    VoiceCommand.Recenter -> head.recenter()
+                    VoiceCommand.CloseWindows, VoiceCommand.HideWindows, VoiceCommand.Library -> goHome()
+                    is VoiceCommand.Background -> if (c.choice == "camera") setView(0) else if (c.choice == "dim") setView(1) else return say("That is not in this app")
+                    else -> return say("That is not in this app")
+                }
+                next(300)
+            }
+            is LocalStep.Window -> {
+                if (mode != Mode.PAGE) return if (s.action is WindowAction.Back) goHome() else say("Open a page first, for example: “Open YouTube”")
+                when (val w = s.action) {
+                    is WindowAction.Scroll -> page.scroll(w.down)
+                    WindowAction.Back -> press("back")
+                    WindowAction.Enter -> page.key(KeyEvent.KEYCODE_ENTER)
+                    WindowAction.Clear -> page.clearText()
+                    is WindowAction.OpenUrl -> openPage(w.url)
+                    else -> Unit
+                }
+                next(800)
+            }
+            is LocalStep.Press -> press(JSONObject().put("op", "press").put("label", s.label)) {
+                if (s.orSearch) { openPage(UrlInput.resolve(s.label)); say("Searching for “${s.label}”"); nextPage() } else say("“${s.label}” is not on this page")
+            }
+            is LocalStep.PressNth -> press(JSONObject().put("op", "nth").put("kind", s.kind).put("n", s.n)) { say("That is not on this page") }
+            is LocalStep.TypeText -> {
+                if (mode != Mode.PAGE) return say("Open a page first, for example: “Open YouTube”")
+                val until = SystemClock.uptimeMillis() + if (fresh) 20_000 else 8_000
+                fun write() { page.type(s.text); say("Typed “${s.text}”"); next(500) }
+                look(JSONObject().put("op", "field"), id, until) { r ->
+                    if (r == null) return@look say("There is no text field on this page")
+                    if (r.optBoolean("focused")) return@look write()
+                    page.tap(r.optDouble("x").toFloat(), r.optDouble("y").toFloat())
+                    // typed only once the field really has the focus
+                    fun wait() {
+                        ui.postDelayed({
+                            if (id == run) page.find(JSONObject().put("op", "field")) { f ->
+                                if (id != run) Unit
+                                else if (f?.optBoolean("focused") == true) write()
+                                else if (SystemClock.uptimeMillis() > until) say("The text field did not open")
+                                else wait()
+                            }
+                        }, 300)
+                    }
+                    wait()
+                }
+            }
+            is LocalStep.Media -> if (mode == Mode.MOVIE) { movie.play(s.play); next(300) }
+                else page.find(JSONObject().put("op", if (s.play) "resume" else "pause")) { r -> if (r?.optBoolean("ok") == true) next(300) else say("There is no video on this page") }
+        }
+    }
+
+    private fun loaded(id: Int, since: Long, then: () -> Unit) {
+        ui.postDelayed({
+            val t = SystemClock.uptimeMillis() - since
+            if (id == run) if (t > 45_000 || t > 1500 && !page.loading) then() else loaded(id, since, then)
+        }, 300)
+    }
+
+    /** Asks the page until it has what was named: pages go on building themselves after they have loaded. */
+    private fun look(q: JSONObject, id: Int, until: Long, done: (JSONObject?) -> Unit) {
+        page.find(q) { r ->
+            if (id != run) return@find
+            if (r != null && (r.has("x") || r.optBoolean("focused"))) done(r)
+            else if (SystemClock.uptimeMillis() > until) done(null)
+            else ui.postDelayed({ if (id == run) look(q, id, until, done) }, 500)
+        }
+    }
+
+    private class Tile(val id: String, val name: String, val url: String)
+    private companion object {
+        const val TAG = "Clear"
+        /** The phone's camera sees less than the headset shows; everything is magnified alike to fill it. */
+        const val ZOOM = 1.35f
+        val EDIT = setOf(KeyEvent.KEYCODE_DEL, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_SPACE, KeyEvent.KEYCODE_TAB, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN)
+        val TILES = listOf(
+            Tile("web:youtube", "YouTube", "https://m.youtube.com"),
+            Tile("web:google", "Google", "https://www.google.com"),
+            Tile("web:facebook", "Facebook", "https://m.facebook.com"),
+            Tile("web:tiktok", "TikTok", "https://www.tiktok.com"),
+            Tile("web:maps", "Maps", "https://www.google.com/maps"),
+            Tile("web:wikipedia", "Wikipedia", "https://en.m.wikipedia.org"),
+        )
+    }
+}

@@ -1,0 +1,12 @@
+<resources>
+    <style name="Theme.Clear" parent="android:Theme.Material.NoActionBar">
+        <item name="android:colorAccent">#4DD0C8</item>
+        <item name="android:windowBackground">#0E1420</item>
+        <item name="android:statusBarColor">#0E1420</item>
+        <item name="android:navigationBarColor">#0E1420</item>
+    </style>
+    <style name="Theme.Clear.Ar">
+        <item name="android:windowBackground">@android:color/black</item>
+        <item name="android:windowFullscreen">true</item>
+    </style>
+</resources>

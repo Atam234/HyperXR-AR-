@@ -1,0 +1,3 @@
+-dontwarn java.lang.management.**
+-dontwarn javax.**
+-dontwarn org.slf4j.**
