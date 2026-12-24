@@ -30,6 +30,8 @@ class Eye(private val context: Context, private val head: Head) {
     @Volatile var size = Size(1280, 960); private set
     @Volatile var hasPicture = false
     @Volatile var error: String? = null; private set
+    /** Test builds: the emulator says its camera is narrower than it is. */
+    @Volatile var wide = false
     private var realtime = false
     private val thread = HandlerThread("camera").apply { start() }
     private val handler = Handler(thread.looper)
@@ -74,6 +76,8 @@ class Eye(private val context: Context, private val head: Head) {
             half(size).let { if (it.first in 0.25f..1.5f) { tanX = it.first; tanY = it.second } }
             half(small).first.let { if (it in 0.25f..1.5f) smallTan = it }
         }
+        if (wide) { tanX = 0.61f; tanY = 0.46f; smallTan = 0.61f }
+        session = null; reader?.close(); surface?.release()
         texture.setDefaultBufferSize(size.width, size.height)
         surface = Surface(texture)
         reader = if (!head.byCamera) null else ImageReader.newInstance(small.width, small.height, ImageFormat.YUV_420_888, 3).apply {
@@ -81,11 +85,15 @@ class Eye(private val context: Context, private val head: Head) {
         }
         cm.openCamera(id, object : CameraDevice.StateCallback() {
             override fun onOpened(d: CameraDevice) { if (!wanted) { d.close(); return }; device = d; retries = 0; guarded { configure(d) } }
-            override fun onDisconnected(d: CameraDevice) { d.close(); if (device === d) device = null }
+            override fun onDisconnected(d: CameraDevice) { d.close(); if (device === d) device = null; again() }
             override fun onError(d: CameraDevice, e: Int) {
                 d.close(); if (device === d) device = null
                 Log.w(TAG, "camera error $e")
-                if (wanted && retries++ < 3) handler.postDelayed({ if (wanted) guarded { open(texture) } }, 1500) else error = "The camera is not answering"
+                again()
+            }
+            /** Something else took the camera, or it stumbled: the room comes back by itself. */
+            private fun again() {
+                if (wanted && retries++ < 5) handler.postDelayed({ if (wanted) guarded { open(texture) } }, 1500) else if (wanted) error = "The camera is not answering"
             }
         }, handler)
     }

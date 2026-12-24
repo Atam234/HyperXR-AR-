@@ -57,6 +57,9 @@ class Head(context: Context, forceCamera: Boolean = false) : SensorEventListener
     private val tmp = Quat(); private val tmp2 = Quat()
 
     fun start() {
+        // the sensors choose a new "forward" each time they are switched on
+        synchronized(lock) { n = 0; haveSensor = false }
+        handler.post { haveLast = false }
         (sm.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR) ?: sm.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR))?.let { sm.registerListener(this, it, 5000, 0, handler) }
         if (byCamera) sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)?.let { sm.registerListener(this, it, 10000, 0, handler) }
         else gyroscope?.let { sm.registerListener(this, it, 5000, 0, handler) }

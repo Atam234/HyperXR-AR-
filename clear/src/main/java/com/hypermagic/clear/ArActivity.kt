@@ -51,7 +51,7 @@ class ArActivity : Activity() {
     private lateinit var voice: Voice
     private val ui = Handler(Looper.getMainLooper())
     private val scene = Scene()
-    private val home = Scene.Item(Sheet(1024, 580)); private val dock = Scene.Item(Sheet(1024, 268)); private val keys = Scene.Item(Sheet(1024, 430))
+    private val home = Scene.Item(Sheet(1024, 580)); private val dock = Scene.Item(Sheet(1024, 344)); private val keys = Scene.Item(Sheet(1024, 530))
 
     // written on the UI thread, read while drawing
     @Volatile private var mode = Mode.HOME
@@ -68,7 +68,7 @@ class ArActivity : Activity() {
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
-        prefs = Prefs(this); size = prefs.size; view = prefs.view; look = prefs.lookToClick
+        prefs = Prefs(this); size = prefs.size; view = if (checkSelfPermission(android.Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED) 0 else 2; look = prefs.lookToClick
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         if (Build.VERSION.SDK_INT >= 28) window.attributes = window.attributes.apply { layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES }
         head = Head(this, debuggable && intent.getBooleanExtra("cam", false)); eye = Eye(this, head); voice = Voice(this)
@@ -121,6 +121,7 @@ class ArActivity : Activity() {
         resumed = true; hideBars()
         val d = if (Build.VERSION.SDK_INT >= 30) display else @Suppress("DEPRECATION") windowManager.defaultDisplay
         head.rotation = d?.rotation ?: 1; scene.turned = head.rotation == 3
+        placing = Placing()   // the window comes to where you look now
         head.start(); gl.onResume(); page.resume()
         cameraTexture?.let { eye.start(it, view < 2) }
         ui.postDelayed({ eye.error?.let { say(it) } }, 6000)
@@ -141,8 +142,9 @@ class ArActivity : Activity() {
     /** Test builds: adb types what would be said, or presses a button. */
     private fun test(i: Intent) {
         if (!debuggable) return
+        eye.wide = i.getBooleanExtra("wide", eye.wide)
         nap = i.getIntExtra("nap", nap.toInt()).toLong()
-        i.getStringExtra("say")?.let { command(it) }; i.getStringExtra("press")?.let { press(it) }; i.getStringExtra("open")?.let { openPage(it) }
+        i.getStringExtra("say")?.let { command(it) }; i.getStringExtra("hear")?.let { heard(it) }; i.getStringExtra("press")?.let { press(it) }; i.getStringExtra("open")?.let { openPage(it) }
         Log.i(TAG, "fps %.0f, quality %d, byCamera %s, camera %s, error %s, yaw %.1f, seen %d, lost %d, placed %s".format(fps, renderer.quality, head.byCamera, eye.size, eye.error, Math.toDegrees(head.yaw.toDouble()), head.frames, head.lost, placing.done))
     }
     /** Test builds: time (ms) to leave the slow emulator between frames. */
@@ -168,7 +170,7 @@ class ArActivity : Activity() {
     private var dockAlpha = 1f; private var cursor = 1f
     @Volatile var fps = 0f; private set
 
-    private val placing = Placing(); private var guardA = 0f; private var guardY = 0f; private var guardMode: Mode? = null; private var guarded = true
+    @Volatile private var placing = Placing(); private var guardA = 0f; private var guardY = 0f; private var guardMode: Mode? = null; private var guarded = true
 
     private fun frame(r: Renderer) {
         val t = System.nanoTime(); val dt = if (lastNs == 0L) 0.016f else ((t - lastNs) / 1e9f).coerceIn(0.001f, 0.2f); lastNs = t
@@ -185,13 +187,13 @@ class ArActivity : Activity() {
 
         val m = mode; val z = 1f / scene.zoom; val big = m == Mode.MOVIE || theater
         val asp = if (m == Mode.MOVIE) aspect else if (theater) 16f / 9f else if (m == Mode.HOME) 1024f / 580f else 4f / 3f
-        var w = (if (big) 1.45f else if (m == Mode.HOME) 1f else 1.2f) * size; var h = w / asp
+        var w = windowWidth(showCamera, big, m == Mode.HOME, size, r.camTanX * scene.zoom, r.camTanY * scene.zoom * 2 * asp); var h = w / asp
         val tallest = 1.05f * size; if (h > tallest) { w *= tallest / h; h = tallest }
         val mid = if (big) 0.06f else 0.12f
         fun put(a: Area, width: Float, top: Float, bottom: Float) { a.yaw = 0f; a.width = width * z; a.top = top * z; a.bottom = bottom * z }
         put(scene.area, w, mid + h / 2, mid - h / 2); put(home.area, w, mid + h / 2, mid - h / 2)
         val under = mid - h / 2 - 0.03f
-        put(dock.area, 1f, under, under - 268f / 1024f); put(keys.area, 1f, under, under - 430f / 1024f)
+        for (i in listOf(dock, keys)) put(i.area, 1f, under, under - i.sheet.h / 1024f)
         scene.window = when (m) { Mode.HOME -> 0; Mode.PAGE -> 1; Mode.MOVIE -> 2 }
         home.on = m == Mode.HOME; keys.on = typing; dock.on = !typing
 
@@ -225,11 +227,12 @@ class ArActivity : Activity() {
         if (click) {
             lastUsed = now; buttonLook.clear(); pageLook.clear(); settle.clear(); armed = null
             if (button != null) act(button.id) else if (onWindow) tapPage(a, y) else if (m == Mode.MOVIE && scene.area.contains(a, y)) act("play")
-        } else if (look && !guarded) {
-            if (buttonLook.update(button?.id, a, y, 1f, dt * 1000)) { lastUsed = now; act(button!!.id) }
+        } else if (!guarded) {
+            // with auto press off, looking still works on its own switch, to turn it on again
+            if (buttonLook.update(button?.id?.takeIf { look || it == "auto" }, a, y, 1f, dt * 1000)) { lastUsed = now; act(button!!.id) }
             turn = buttonLook.progress
             val reach = 0.022f * z
-            if (settle.update(if (onWindow && !theater) "page" else null, a, y, reach, dt * 1000)) probe(a, y)
+            if (settle.update(if (look && onWindow && !theater) "page" else null, a, y, reach, dt * 1000)) probe(a, y)
             armed?.let { if (!onWindow || abs(it.a - a) > reach * 1.6f || abs(it.y - y) > reach * 1.6f) armed = null }
             if (pageLook.update(armed, a, y, reach * 1.6f, dt * 1000)) { armed = null; tapPage(a, y) }
             turn = max(turn, pageLook.progress)
@@ -281,7 +284,9 @@ class ArActivity : Activity() {
                 "up" -> page.scroll(false)
                 "down" -> page.scroll(true)
                 "voice" -> listen()
-                "keys" -> { typing = true }
+                "mic" -> dictate()
+                "auto" -> autoPress(!look)
+                "keys" -> { typing = true; drawKeys() }
                 "hide" -> { typing = false }
                 "space" -> page.type(" ")
                 "del" -> page.key(KeyEvent.KEYCODE_DEL)
@@ -298,14 +303,14 @@ class ArActivity : Activity() {
         }
     }
 
-    private fun setView(v: Int) { view = v; prefs.view = v; eye.show(v < 2); bar() }
+    private fun setView(v: Int) { view = v; eye.show(v < 2); bar() }
     private fun goHome() { run++; movie.close(); page.pause(); typing = false; mode = Mode.HOME; theater = false; drawHome(); bar() }
 
     private fun openPage(url: String) { movie.close(); page.resume(); mode = Mode.PAGE; typing = false; page.open(url); bar() }
     private fun playVideo(u: Uri) { page.pause(); typing = false; aspect = 16f / 9f; mode = Mode.MOVIE; movie.open(u); bar() }
 
     /** A text field took the focus: the keyboard comes by itself. */
-    private fun checkField() { if (mode == Mode.PAGE) page.find(JSONObject().put("op", "field")) { if (it?.optBoolean("focused") == true) typing = true } }
+    private fun checkField() { if (mode == Mode.PAGE) page.find(JSONObject().put("op", "field")) { if (it?.optBoolean("focused") == true) { typing = true; drawKeys() } } }
 
     private fun say(t: String) {
         Log.i(TAG, "say $t")
@@ -316,23 +321,35 @@ class ArActivity : Activity() {
 
     private fun drawHome() {
         val cells = TILES.map { it.id to it.name } + prefs.videos.take(3).mapIndexed { i, v -> "video:$i" to v.second }
-        home.sheet.draw(Sheet.grid(cells, 3, 40f, 140f, 984f, 545f), "HyperMagic Clear", if (look) "Look at a button until the ring closes" else "Look at a button and press the headset's button", big = true)
+        home.sheet.draw(Sheet.grid(cells, 3, 40f, 140f, 984f, 545f), "HyperMagic Clear", if (look) "Look at a button until the ring closes" else "Auto press is off: use the headset's button", big = true)
     }
 
     private fun bar() {
-        val v = "view" to listOf("Camera", "Dim", "Dark")[view]
+        if (typing) drawKeys()
+        val v = "view" to listOf("Camera on", "Camera dim", "Camera off")[view]
+        val auto = "auto" to if (look) "Auto press on" else "Auto press off"
         val cells = when (mode) {
-            Mode.HOME -> listOf("voice" to "Voice", v, "center" to "Center", "smaller" to "Smaller", "bigger" to "Bigger")
-            Mode.PAGE -> listOf("home" to "Home", "back" to "Back", "up" to "Up", "down" to "Down", "voice" to "Voice", "keys" to "Keyboard", v, "center" to "Center", "smaller" to "Smaller", "bigger" to "Bigger")
-            Mode.MOVIE -> listOf("home" to "Home", "less" to "− 10 s", "play" to if (movie.playing) "Pause" else "Play", "more" to "+ 10 s", "voice" to "Voice", v, "center" to "Center", "smaller" to "Smaller", "bigger" to "Bigger")
+            Mode.HOME -> listOf("voice" to "Voice", "mic" to "Search mic", auto, v, "center" to "Center", "smaller" to "Smaller", "bigger" to "Bigger")
+            Mode.PAGE -> listOf("home" to "Home", "back" to "Back", "up" to "Up", "down" to "Down", "mic" to "Type mic", "keys" to "Keyboard", "voice" to "Voice", auto, v, "center" to "Center", "smaller" to "Smaller", "bigger" to "Bigger")
+            Mode.MOVIE -> listOf("home" to "Home", "less" to "− 10 s", "play" to if (movie.playing) "Pause" else "Play", "more" to "+ 10 s", "voice" to "Voice", auto, v, "center" to "Center", "smaller" to "Smaller", "bigger" to "Bigger")
         }
-        dock.sheet.draw(Sheet.grid(cells, 5, 24f, 60f, 1000f, 248f), note = note, strong = setOf("voice"))
+        dock.sheet.draw(Sheet.grid(cells, if (mode == Mode.MOVIE) 5 else 4, 24f, 60f, 1000f, 324f), note = note, strong = lit())
     }
 
     private fun drawKeys() {
         val rows = listOf("1234567890", "qwertyuiop", "asdfghjkl@", "zxcvbnm.-_").flatMap { r -> r.map { "key:$it" to it.toString() } }
-        keys.sheet.draw(Sheet.grid(rows, 10, 20f, 18f, 1004f, 330f, gap = 8f) +
-            Sheet.grid(listOf("hide" to "Hide", "clear" to "Clear", "space" to "Space", "del" to "Delete", "enter" to "Enter"), 5, 20f, 340f, 1004f, 412f, gap = 8f), strong = setOf("enter"))
+        keys.sheet.draw(Sheet.grid(rows, 10, 20f, 58f, 1004f, 354f, gap = 8f) +
+            Sheet.grid(listOf("mic" to "Type mic", "auto" to if (look) "Auto press on" else "Auto press off", "clear" to "Clear", "hide" to "Hide"), 4, 20f, 366f, 1004f, 436f, gap = 8f) +
+            Sheet.grid(listOf("space" to "Space", "del" to "Delete", "enter" to "Enter"), 3, 20f, 444f, 1004f, 514f, gap = 8f),
+            note = note.ifEmpty { "Press Type mic and speak, or look at the letters" }, strong = lit() + "enter")
+    }
+
+    /** The microphones, and the switch while it is on. */
+    private fun lit() = setOf("voice", "mic") + if (look) setOf("auto") else emptySet()
+
+    private fun autoPress(on: Boolean) {
+        look = on; prefs.lookToClick = on; drawHome()
+        say(if (on) "Auto press is on" else "Auto press is off. Look at the switch to turn it on")
     }
 
     // ------------------------------------------------------------------ the headset's button, controllers, keyboards
@@ -354,18 +371,64 @@ class ArActivity : Activity() {
     }
 
     // ------------------------------------------------------------------ voice
-    private fun listen() {
+    private fun listen() = hear { command(it) }
+
+    private fun hear(then: (String) -> Unit) {
         if (voice.listening) return
         run++
         val was = movie.playing; movie.play(false)
-        say("Listening…"); ui.removeCallbacks(quiet)
-        voice.listen { text, why -> if (was) movie.play(true); if (text.isNullOrBlank()) say(why) else command(text) }
+        fun show(t: String) { say(t); ui.removeCallbacks(quiet) }
+        show("Listening…")
+        voice.listen({ show("$it…") }) { text, why -> if (was) movie.play(true); if (text.isNullOrBlank()) say(why) else then(text) }
+    }
+
+    /** What is said becomes text: in the page's text field, or from Home a Google search. */
+    private fun dictate() {
+        if (mode != Mode.PAGE) return hear(::heard)
+        page.field { if (it == "password") say("Use the keyboard for passwords") else hear(::heard) }
+    }
+
+    private fun heard(text: String) {
+        val id = ++run
+        if (mode != Mode.PAGE) { openPage("https://www.google.com/search?q=" + Uri.encode(text)); return say("Searching for “$text”") }
+        focusField(id, SystemClock.uptimeMillis() + 8_000) {
+            page.field { kind ->
+                if (kind == "password") return@field say("Use the keyboard for passwords")
+                page.dictate(text)
+                // a search starts by itself; a message waits for you to send it
+                if (kind == "search") { typing = false; say("Searching for “$text”"); ui.postDelayed({ if (id == run) page.key(KeyEvent.KEYCODE_ENTER) }, 400) }
+                else say("Typed “$text”")
+            }
+        }
+    }
+
+    /** Runs [then] once a text field of the page has the focus, tapping the best one if none has. */
+    private fun focusField(id: Int, until: Long, then: () -> Unit) {
+        look(JSONObject().put("op", "field"), id, until) { r ->
+            if (r == null) return@look say("There is no text field on this page")
+            if (r.optBoolean("focused")) return@look then()
+            page.tap(r.optDouble("x").toFloat(), r.optDouble("y").toFloat())
+            fun wait() {
+                ui.postDelayed({
+                    if (id == run) page.find(JSONObject().put("op", "field")) { f ->
+                        if (id != run) Unit
+                        else if (f?.optBoolean("focused") == true) then()
+                        else if (SystemClock.uptimeMillis() > until) say("The text field did not open")
+                        else wait()
+                    }
+                }, 300)
+            }
+            wait()
+        }
     }
 
     private fun snapshot() = RuntimeSnapshot(apps = TILES.map { VoiceCommands.Named(it.id, it.name) })
 
     fun command(text: String) {
         say("“$text”")
+        Regex("auto ?(press|pindot|click)", RegexOption.IGNORE_CASE).find(text)?.let {
+            return autoPress(!Regex("\\b(off|patayin|isara|alisin|stop)\\b", RegexOption.IGNORE_CASE).containsMatchIn(text))
+        }
         val steps = PageCommands.parse(text, snapshot(), if (mode == Mode.PAGE) page.url else "")
         if (steps == null) say("Try: “Open YouTube”, “Search for SpongeBob”, “Click the first video”") else steps(steps, 0, ++run, false)
     }
@@ -417,24 +480,7 @@ class ArActivity : Activity() {
             is LocalStep.TypeText -> {
                 if (mode != Mode.PAGE) return say("Open a page first, for example: “Open YouTube”")
                 val until = SystemClock.uptimeMillis() + if (fresh) 20_000 else 8_000
-                fun write() { page.type(s.text); say("Typed “${s.text}”"); next(500) }
-                look(JSONObject().put("op", "field"), id, until) { r ->
-                    if (r == null) return@look say("There is no text field on this page")
-                    if (r.optBoolean("focused")) return@look write()
-                    page.tap(r.optDouble("x").toFloat(), r.optDouble("y").toFloat())
-                    // typed only once the field really has the focus
-                    fun wait() {
-                        ui.postDelayed({
-                            if (id == run) page.find(JSONObject().put("op", "field")) { f ->
-                                if (id != run) Unit
-                                else if (f?.optBoolean("focused") == true) write()
-                                else if (SystemClock.uptimeMillis() > until) say("The text field did not open")
-                                else wait()
-                            }
-                        }, 300)
-                    }
-                    wait()
-                }
+                focusField(id, until) { page.type(s.text); say("Typed “${s.text}”"); next(500) }
             }
             is LocalStep.Media -> if (mode == Mode.MOVIE) { movie.play(s.play); next(300) }
                 else page.find(JSONObject().put("op", if (s.play) "resume" else "pause")) { r -> if (r?.optBoolean("ok") == true) next(300) else say("There is no video on this page") }

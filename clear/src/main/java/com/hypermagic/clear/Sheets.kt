@@ -32,6 +32,7 @@ class Sheet(val w: Int, val h: Int) {
             fill.color = if (x.id in strong) Color.rgb(20, 104, 100) else Color.rgb(37, 48, 70)
             c.drawRoundRect(x.box, 20f, 20f, fill)
             text.color = Color.WHITE; text.textSize = if (big) 38f else 34f
+            text.measureText(x.label).let { if (it > x.box.width() - 16f) text.textSize = maxOf(26f, text.textSize * (x.box.width() - 16f) / it) }
             c.drawText(cut(x.label, x.box.width() - 16f), x.box.centerX(), x.box.centerY() - (text.ascent() + text.descent()) / 2, text)
         }
         buttons = list; next = b

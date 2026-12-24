@@ -127,6 +127,14 @@ class Page(private val a: Activity, private val say: (String) -> Unit, private v
 
     fun hardwareKey(e: KeyEvent) { web?.dispatchKeyEvent(e) }
     fun type(text: String) = js("(function(t){var e=document.activeElement;if(!e)return;if(!document.execCommand('insertText',false,t)&&'value' in e){e.value+=t;e.dispatchEvent(new Event('input',{bubbles:true}));}})(${JSONObject.quote(text)})")
+    /** Types what was said, with a space after what is already there. */
+    fun dictate(text: String) = js("(function(t){${ACTIVE}if(!e)return;var o='value' in e?e.value:e.textContent;if(o&&!/\\s$/.test(o))t=' '+t;if(!document.execCommand('insertText',false,t)&&'value' in e){e.value+=t;e.dispatchEvent(new Event('input',{bubbles:true}));}})(${JSONObject.quote(text)})")
+    /** What kind of field has the focus: "search", "password", "text", or "" for none. */
+    fun field(done: (String) -> Unit) {
+        val v = web ?: return done("")
+        v.evaluateJavascript("(function(){${ACTIVE}if(!e||!(e.isContentEditable||/^(INPUT|TEXTAREA)$/.test(e.tagName)||/^(textbox|searchbox|combobox)$/.test(e.getAttribute('role'))))return '';if(e.type==='password')return 'password';" +
+            "var f=e.closest('form,[role=search]');return e.type==='search'||e.getAttribute('role')==='searchbox'||e.enterKeyHint==='search'||/^(q|query|search|search_query)$/i.test(e.name||'')||(f&&(f.getAttribute('role')==='search'||/\\/(search|results)\\b/.test(f.getAttribute('action')||'')))?'search':'text';})()") { done(it.trim('"').takeIf { s -> s != "null" }.orEmpty()) }
+    }
     fun clearText() = js("(function(){var e=document.activeElement;if(!e)return;document.execCommand('selectAll');document.execCommand('delete');})()")
     fun key(code: Int) {
         val t = SystemClock.uptimeMillis()
@@ -156,5 +164,7 @@ class Page(private val a: Activity, private val say: (String) -> Unit, private v
         display?.release(); display = null
     }
 
-    companion object { const val W = 1024; const val H = 768; const val DPI = 320 }
+    private val ACTIVE = "var e=document.activeElement;while(e&&e.shadowRoot&&e.shadowRoot.activeElement)e=e.shadowRoot.activeElement;"
+
+    companion object { const val W = 896; const val H = 672; const val DPI = 320 }
 }

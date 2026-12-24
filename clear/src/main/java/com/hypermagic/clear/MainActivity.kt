@@ -26,6 +26,10 @@ import com.hyperxr.viewers.ViewerCatalog
 class MainActivity : Activity() {
     private lateinit var prefs: Prefs
     private var start: Intent? = null
+    private lateinit var auto: Switch
+
+    /** It can also be switched inside the AR view. */
+    override fun onResume() { super.onResume(); auto.isChecked = prefs.lookToClick }
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
@@ -72,10 +76,11 @@ class MainActivity : Activity() {
                 override fun onStopTrackingTouch(s: SeekBar) {}
             })
         }, LinearLayout.LayoutParams(-1, dp(44)))
-        col.addView(Switch(this).apply {
-            text = "Press by looking (off: use the headset's button)"; textSize = 15f; setTextColor(Color.WHITE); isChecked = prefs.lookToClick
+        auto = Switch(this).apply {
+            text = "Auto press: look at a button to press it"; textSize = 15f; setTextColor(Color.WHITE); isChecked = prefs.lookToClick
             setOnCheckedChangeListener { _, on -> prefs.lookToClick = on }
-        }, LinearLayout.LayoutParams(-1, dp(56)))
+        }
+        col.addView(auto, LinearLayout.LayoutParams(-1, dp(56)))
         button("Privacy", false, 16) { AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert).setTitle("Privacy").setMessage(PRIVACY).setPositiveButton("Close", null).show() }
         text("Free software, GPL-3.0: github.com/Atam234/HyperXR-AR-", 13f, DIM, 16)
 
@@ -94,7 +99,7 @@ class MainActivity : Activity() {
         if (need.isEmpty() || prefs.asked && checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) { startActivity(i); return }
         start = i
         AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert).setTitle("Camera and microphone")
-            .setMessage("The camera shows your room and follows your head. The microphone is used only after you press Voice. Camera pictures never leave the phone.")
+            .setMessage("The camera shows your room and follows your head. The microphone is used only after you press Voice or a mic button. Camera pictures never leave the phone.")
             .setPositiveButton("Continue") { _, _ -> prefs.asked = true; requestPermissions(need.toTypedArray(), ASK) }.show()
     }
 
@@ -104,7 +109,7 @@ class MainActivity : Activity() {
         if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) startActivity(i)
         else AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert).setTitle("No camera")
             .setMessage("Without the camera you see windows on a dark background instead of your room.")
-            .setPositiveButton("Continue") { _, _ -> prefs.view = 2; startActivity(i) }.setNegativeButton("Cancel", null).show()
+            .setPositiveButton("Continue") { _, _ -> startActivity(i) }.setNegativeButton("Cancel", null).show()
     }
 
     @Deprecated("Deprecated in Java")
@@ -124,7 +129,7 @@ class MainActivity : Activity() {
         val ACCENT = Color.rgb(77, 208, 200); val CARD = Color.rgb(37, 48, 70); val DIM = Color.rgb(170, 182, 204)
         const val PRIVACY = "HyperMagic Clear has no account, no ads and no tracking, and its makers receive nothing.\n\n" +
             "Camera: shows your room and follows your head. Pictures are used at once and never saved or sent.\n\n" +
-            "Microphone: only after you press Voice. Your phone's speech service (usually Google) turns speech into text.\n\n" +
+            "Microphone: only after you press Voice, Type mic or Search mic. Your phone's speech service (usually Google) turns speech into text.\n\n" +
             "Websites: they open in Android's web view and follow their own privacy rules. Cookies stay on this phone; clear the app's data to delete them.\n\n" +
             "Videos: only the ones you pick."
     }

@@ -30,6 +30,18 @@ class Area(@JvmField var yaw: Float = 0f, @JvmField var width: Float = 1f, @JvmF
     fun contains(a: Float, y: Float) = u(a) in 0f..1f && v(y) in 0f..1f
 }
 
+/**
+ * How wide (radians) a window is. While the camera is on, it never covers more than about two thirds
+ * of the camera's picture ([camTan]: half its width; [byHeight]: the width at which a window is as tall
+ * as the picture), so the room stays in sight on every side, also while watching. With the camera off
+ * it can be as large as a cinema.
+ */
+fun windowWidth(camera: Boolean, watching: Boolean, home: Boolean, size: Float, camTan: Float, byHeight: Float): Float {
+    if (!camera) return (if (watching) 1.45f else if (home) 1f else 1.2f) * size
+    val most = minOf(2 * kotlin.math.atan(camTan) * 0.72f, byHeight * 0.72f).coerceAtLeast(0.7f)
+    return minOf((if (home) 0.9f else 0.95f) * size, most)
+}
+
 /** Looking at the same place for [holdMs] clicks it once; the look has to move away before the next click. */
 class Dwell(private val holdMs: Float) {
     var progress = 0f; private set

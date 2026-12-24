@@ -38,6 +38,16 @@ class ClearTest {
         assertTrue(n in 70..80); assertTrue(p.done); assertFalse(p.update(1f, 0f, 0f, 16f))
     }
 
+    @Test fun theRoomStaysInSightWhileWatching() {
+        // a usual phone camera, enlarged 1.35 times, and the largest size
+        val cam = 0.61f * 1.35f; val tall = 0.46f * 1.35f * 2
+        for (asp in listOf(4 / 3f, 16 / 9f)) for (size in listOf(1f, 1.4f)) {
+            val w = windowWidth(true, true, false, size, cam, tall * asp)
+            assertTrue(w < 2 * kotlin.math.atan(cam) * 0.75f); assertTrue(w / asp < tall * 0.75f); assertTrue(w >= 0.7f)
+        }
+        assertTrue(windowWidth(false, true, false, 1f, cam, tall) > 1.4f)
+    }
+
     @Test fun trembleIsHeldAndTurnsAreFollowed() {
         assertTrue(Head.gain(0.002f, 1 / 60f) < 0.12f)
         assertTrue(Head.gain(0.1f, 1 / 60f) > 0.5f)

@@ -12,8 +12,6 @@ class Prefs(c: Context) {
     var size: Float get() = p.getFloat("size", 1f); set(v) = p.edit().putFloat("size", v.coerceIn(0.7f, 1.4f)).apply()
     var lookToClick: Boolean get() = p.getBoolean("look", true); set(v) = p.edit().putBoolean("look", v).apply()
     var asked: Boolean get() = p.getBoolean("asked", false); set(v) = p.edit().putBoolean("asked", v).apply()
-    /** 0 camera, 1 dimmed, 2 dark. */
-    var view: Int get() = p.getInt("view", 0); set(v) = p.edit().putInt("view", v).apply()
     /** Videos the user picked: "uri\ttitle", newest first. */
     var videos: List<Pair<String, String>>
         get() = p.getString("videos", "")!!.lines().mapNotNull { l -> l.split('\t').takeIf { it.size == 2 }?.let { it[0] to it[1] } }
