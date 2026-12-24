@@ -97,7 +97,7 @@ void drawView(const XrView& view, int w, int h, const std::vector<Marker>& scene
 
 int64_t nowNs() { timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); return ts.tv_sec * 1000000000LL + ts.tv_nsec; }
 
-#define XR_CHECK(expr) do { XrResult r_ = (expr); if (XR_FAILED(r_)) { rep.line(std::string("FALHOU: ") + #expr + " = " + std::to_string(static_cast<int>(r_))); goto cleanup; } } while (0)
+#define XR_CHECK(expr) do { XrResult r_ = (expr); if (XR_FAILED(r_)) { rep.line(std::string("FAILED: ") + #expr + " = " + std::to_string(static_cast<int>(r_))); goto cleanup; } } while (0)
 
 std::string runTest(JNIEnv* env, jobject activity, int seconds) {
     Report rep;
@@ -126,17 +126,17 @@ std::string runTest(JNIEnv* env, jobject activity, int seconds) {
     uint32_t eyeW = 0, eyeH = 0;
     PFN_xrGetInstanceProcAddr gpa = nullptr;
     void* lib = dlopen("libhyperxr_openxr.so", RTLD_NOW | RTLD_LOCAL);
-    if (!lib) { rep.line(std::string("Biblioteca do runtime não carregou: ") + dlerror()); return rep.text; }
+    if (!lib) { rep.line(std::string("The runtime library did not load: ") + dlerror()); return rep.text; }
     {
         auto negotiate = reinterpret_cast<XrResult (*)(const XrNegotiateLoaderInfo*, XrNegotiateRuntimeRequest*)>(dlsym(lib, "xrNegotiateLoaderRuntimeInterface"));
-        if (!negotiate) { rep.line("xrNegotiateLoaderRuntimeInterface não exportado"); return rep.text; }
+        if (!negotiate) { rep.line("xrNegotiateLoaderRuntimeInterface not exported"); return rep.text; }
         XrNegotiateLoaderInfo li{XR_LOADER_INTERFACE_STRUCT_LOADER_INFO, XR_LOADER_INFO_STRUCT_VERSION, sizeof(XrNegotiateLoaderInfo)};
         li.minInterfaceVersion = 1; li.maxInterfaceVersion = 1;
         li.minApiVersion = XR_MAKE_VERSION(1, 0, 0); li.maxApiVersion = XR_MAKE_VERSION(1, 0x3ff, 0xfff);
         XrNegotiateRuntimeRequest rr{XR_LOADER_INTERFACE_STRUCT_RUNTIME_REQUEST, XR_RUNTIME_INFO_STRUCT_VERSION, sizeof(XrNegotiateRuntimeRequest)};
         XR_CHECK(negotiate(&li, &rr));
         gpa = rr.getInstanceProcAddr;
-        rep.line("Negociação com o loader: OK (interface " + std::to_string(rr.runtimeInterfaceVersion) + ", API " +
+        rep.line("Loader negotiation: OK (interface " + std::to_string(rr.runtimeInterfaceVersion) + ", API " +
                  std::to_string(XR_VERSION_MAJOR(rr.runtimeApiVersion)) + "." + std::to_string(XR_VERSION_MINOR(rr.runtimeApiVersion)) + ")");
     }
     {
@@ -168,12 +168,12 @@ std::string runTest(JNIEnv* env, jobject activity, int seconds) {
         XR_CHECK(xrGetSystem(instance, &sgi, &sys));
         XrSystemProperties sp{XR_TYPE_SYSTEM_PROPERTIES};
         XR_CHECK(xrGetSystemProperties(instance, sys, &sp));
-        rep.line(std::string("Runtime: ") + ip.runtimeName + " · sistema: " + sp.systemName);
+        rep.line(std::string("Runtime: ") + ip.runtimeName + " · system: " + sp.systemName);
         XrViewConfigurationView vcv[2] = {{XR_TYPE_VIEW_CONFIGURATION_VIEW}, {XR_TYPE_VIEW_CONFIGURATION_VIEW}};
         uint32_t nv = 0;
         XR_CHECK(xrEnumerateViewConfigurationViews(instance, sys, XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO, 2, &nv, vcv));
         eyeW = vcv[0].recommendedImageRectWidth; eyeH = vcv[0].recommendedImageRectHeight;
-        rep.line("Imagem recomendada por olho: " + std::to_string(eyeW) + "x" + std::to_string(eyeH));
+        rep.line("Recommended image per eye: " + std::to_string(eyeW) + "x" + std::to_string(eyeH));
         XrGraphicsRequirementsOpenGLESKHR req{XR_TYPE_GRAPHICS_REQUIREMENTS_OPENGL_ES_KHR};
         XR_CHECK(xrGetOpenGLESGraphicsRequirementsKHR(instance, sys, &req));
 
@@ -284,17 +284,17 @@ std::string runTest(JNIEnv* env, jobject activity, int seconds) {
             lastFrame = t;
             frames++;
         }
-        rep.line("Estados da sessão: " + states);
+        rep.line("Session states: " + states);
         if (frames > 1) {
             double avg = static_cast<double>(lastFrame - firstFrame) / 1e6 / static_cast<double>(frames - 1);
             char buf[160];
-            snprintf(buf, sizeof(buf), "Quadros: %llu (%llu com imagem) · intervalo médio %.2f ms (%.0f fps)",
+            snprintf(buf, sizeof(buf), "Frames: %llu (%llu with an image) · average interval %.2f ms (%.0f fps)",
                      static_cast<unsigned long long>(frames), static_cast<unsigned long long>(rendered), avg, avg > 0 ? 1000.0 / avg : 0.0);
             rep.line(buf);
         } else {
-            rep.line("Nenhum quadro completo");
+            rep.line("No complete frame");
         }
-        rep.line(exiting ? "Sessão encerrada normalmente (EXITING)." : "Tempo esgotado antes de EXITING.");
+        rep.line(exiting ? "Session ended normally (EXITING)." : "Timed out before EXITING.");
     }
 cleanup:
     {

@@ -1394,13 +1394,13 @@ class SpatialLauncher(override val activity: android.app.Activity, private val r
 
     private fun runtimeSnapshot(): com.hyperxr.assistant.RuntimeSnapshot {
         val s = app.settings.current
-        val named = { e: AppEntry -> com.hyperxr.voice.VoiceCommands.Named(e.id, e.title) }
+        val named = { e: AppEntry -> com.hyperxr.voice.VoiceCommands.Named(e.id, com.hyperxr.i18n.I18n.t(e.title)) }
         return com.hyperxr.assistant.RuntimeSnapshot(
             xrMode = modeDescription, tracking = trackingDescription, hands = handStatus,
-            background = when (backgroundChoice()) { "camera" -> "câmera"; "dim" -> "câmera escurecida"; else -> app.environments.installed().firstOrNull { it.id == currentEnvId }?.name ?: currentEnvId },
+            background = when (backgroundChoice()) { "camera" -> "camera"; "dim" -> "dimmed camera"; else -> app.environments.installed().firstOrNull { it.id == currentEnvId }?.name ?: currentEnvId },
             launcherMode = if (mode() == LauncherMode.HYPER) "hyper" else "meta",
             battery = batteryText(),
-            windows = appWindows.map { w -> if (w is com.hyperxr.browser.BrowserWindow) "${w.title} (${w.tabs.size} abas)" else w.title },
+            windows = appWindows.map { w -> if (w is com.hyperxr.browser.BrowserWindow) "${com.hyperxr.i18n.I18n.t(w.title)} (${w.tabs.size} tabs)" else com.hyperxr.i18n.I18n.t(w.title) },
             windowsHidden = windowsMinimized,
             apps = (pinnedApps() + allApps()).filter { it.kind != AppKind.UNAVAILABLE }.distinct().map(named),
             environments = app.environments.installed().map { com.hyperxr.voice.VoiceCommands.Named(it.id, it.name) },

@@ -156,8 +156,6 @@ class Assistant(private val context: Context, private val host: AssistantHost) {
         }
         if (confirmed.isEmpty()) {
             GeminiAgent.quickOpen(request, snap)?.let { host.run(it); reply(AssistantBrain.describe(it, snap)); return }
-            // the keyword parser reads Portuguese; other languages would match apps by accident
-            if (Locale.getDefault().language == "pt") AssistantBrain.fastPath(request, snap)?.let { host.run(it); reply(AssistantBrain.describe(it, snap)); return }
         }
         busy = true; stopped = false; status = "Pensando…"; changed()
         worker.execute {
@@ -281,7 +279,7 @@ class Assistant(private val context: Context, private val host: AssistantHost) {
     /** [lang]: the language Gemini answered in; null for HyperMagic's own texts. */
     private fun reply(text: String, lang: String? = null) {
         add(false, text)
-        if (speak) say(com.hyperxr.i18n.I18n.t(text), lang?.ifEmpty { null }?.let { Locale.forLanguageTag(it) } ?: Locale("pt", "BR").takeIf { com.hyperxr.i18n.I18n.language == "pt" } ?: Locale(com.hyperxr.i18n.I18n.language))
+        if (speak) say(com.hyperxr.i18n.I18n.t(text), lang?.ifEmpty { null }?.let { Locale.forLanguageTag(it) } ?: Locale.ENGLISH)
     }
 
     private fun engine(m: AssistantModel): LlmInference {

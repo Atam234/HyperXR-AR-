@@ -87,7 +87,7 @@ object Patching {
                     val err = runCatching {
                         android.os.ParcelFileDescriptor.open(apk, android.os.ParcelFileDescriptor.MODE_READ_ONLY).use { svc.installApk(it, apk.length()) }
                     }.getOrElse { "Shizuku: ${it.message}" }
-                    done(err.isEmpty(), if (err.isEmpty()) "Instalado (Shizuku)" else "Não instalou: $err")
+                    done(err.isEmpty(), if (err.isEmpty()) "Installed (Shizuku)" else "Not installed: $err")
                 }.start()
             }
         } else install(ctx, apk, done)
@@ -97,10 +97,10 @@ object Patching {
     fun uninstallPreferShizuku(ctx: Context, pkg: String, done: (Boolean, String) -> Unit) {
         if (ShizukuLog.state(ctx) == ShizukuState.READY) {
             ShizukuLog.withService(ctx) { svc ->
-                if (svc == null) { uninstall(ctx, pkg); done(false, "abrindo a tela do sistema"); return@withService }
-                Thread { val err = runCatching { svc.uninstall(pkg) }.getOrElse { it.message ?: "erro" }; done(err.isEmpty(), if (err.isEmpty()) "Desinstalado" else err) }.start()
+                if (svc == null) { uninstall(ctx, pkg); done(false, "opening the system screen"); return@withService }
+                Thread { val err = runCatching { svc.uninstall(pkg) }.getOrElse { it.message ?: "error" }; done(err.isEmpty(), if (err.isEmpty()) "Uninstalled" else err) }.start()
             }
-        } else { uninstall(ctx, pkg); done(false, "abrindo a tela do sistema") }
+        } else { uninstall(ctx, pkg); done(false, "opening the system screen") }
     }
 
     enum class Signer { NOT_INSTALLED, THIS_PHONE, OTHER }
@@ -160,12 +160,12 @@ class InstallResult : BroadcastReceiver() {
                 val confirm = if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java) else intent.getParcelableExtra(Intent.EXTRA_INTENT)
                 confirm?.let { context.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
             }
-            PackageInstaller.STATUS_SUCCESS -> pending.remove(id)?.invoke(true, "Instalado")
+            PackageInstaller.STATUS_SUCCESS -> pending.remove(id)?.invoke(true, "Installed")
             else -> {
-                val msg = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "erro $status"
+                val msg = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "error $status"
                 val hint = if (status == PackageInstaller.STATUS_FAILURE_CONFLICT || "signatures" in msg.lowercase() || "INCOMPATIBLE" in msg)
-                    " — desinstale a versão original primeiro (a assinatura é diferente)" else ""
-                pending.remove(id)?.invoke(false, "Não instalou: $msg$hint")
+                    " — uninstall the original version first (the signature is different)" else ""
+                pending.remove(id)?.invoke(false, "Not installed: $msg$hint")
             }
         }
     }

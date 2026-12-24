@@ -41,4 +41,21 @@ class VoiceCommandsTest {
         assertEquals(VoiceCommand.OpenWorkspace("cinema"), p("abrir espaço cinema", listOf("cinema", "estudo")))
         assertEquals(VoiceCommand.OpenWorkspace("estudo"), p("abre o espaço estudos", listOf("cinema", "estudo")))
     }
+
+    @Test fun englishCommands() {
+        assertEquals("web:youtube", (p("Open YouTube please") as VoiceCommand.OpenApp).appId)
+        assertEquals(VoiceCommand.CloseWindows, p("close all the windows"))
+        assertEquals(VoiceCommand.HideWindows, p("hide my windows"))
+        assertEquals(VoiceCommand.ShowWindows, p("show windows"))
+        assertEquals(VoiceCommand.Recenter, p("recenter the view"))
+        assertEquals(VoiceCommand.Search("banana bread recipe"), p("search for banana bread recipe"))
+        assertEquals(VoiceCommand.Background("dim"), p("dim the background"))
+        assertEquals(VoiceCommand.Background("polyhaven-hdri:sunset"), p("change the environment to sunset"))
+        assertEquals(VoiceCommand.Record(true), p("record the screen"))
+        assertEquals(VoiceCommand.Record(false), p("stop recording"))
+        assertEquals(VoiceCommand.Capture, p("take a screenshot"))
+        assertEquals(VoiceCommand.SetMode(false), p("switch to meta mode"))
+        assertEquals(VoiceCommand.SaveWorkspace("cinema"), p("save workspace cinema"))
+        assertEquals(VoiceCommand.OpenWorkspace("cinema"), p("open space cinema", listOf("cinema", "study")))
+    }
 }

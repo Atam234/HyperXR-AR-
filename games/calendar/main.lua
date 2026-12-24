@@ -1,8 +1,8 @@
--- Calendário (HyperXR window app): month grid, navigation and day markers.
+-- Calendar (HyperXR window app): month grid, navigation and day markers.
 -- Markers persist in the package's private storage when the filesystem permission is granted.
 local ui, win = hx.ui, hx.window
-local MONTHS = { "Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro" }
-local WEEK = { "D", "S", "T", "Q", "Q", "S", "S" }
+local MONTHS = { "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December" }
+local WEEK = { "S", "M", "T", "W", "T", "F", "S" }
 
 local year, month
 local marks = {}
@@ -61,7 +61,7 @@ function render()
           onClick = function()
             marks[k] = not marks[k] or nil
             save()
-            status:set({ text = (marks[k] and "Marcado: " or "Desmarcado: ") .. k .. (hx.fs and "" or " (sem permissão de arquivos: não será salvo)") })
+            status:set({ text = (marks[k] and "Marked: " or "Unmarked: ") .. k .. (hx.fs and "" or " (no file permission: it will not be saved)") })
             render()
           end,
         }))
@@ -80,6 +80,6 @@ function onStart()
   title = top:add(ui.label({ text = "", size = 46, bold = true, align = "center", flex = 1 }))
   top:add(ui.button({ text = "›", size = 44, width = 90, onClick = function() shift(1) end }))
   grid = win:add(ui.column({ gap = 8, flex = 1 }))
-  status = win:add(ui.label({ text = "Toque em um dia para marcá-lo.", size = 24, color = ui.theme.textDim }))
+  status = win:add(ui.label({ text = "Tap a day to mark it.", size = 24, color = ui.theme.textDim }))
   render()
 end

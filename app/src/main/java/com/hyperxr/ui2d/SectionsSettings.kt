@@ -42,7 +42,6 @@ internal fun MainActivity.update(f: (HyperSettings) -> HyperSettings) { app.sett
 fun HomeSection(a: MainActivity) {
     val caps = a.app.capabilities.last
     val decision = XrModeResolver.resolve(caps, XrModePreference.AUTO)
-    SectionCard("Idioma", "Português, English, Español, Русский") { LanguagePicker(a) }
     SectionCard("Experiência imersiva", "O HyperMagic sempre começa em realidade mista (a câmera mostra o seu ambiente). Dentro dele, o botão Modo VR na dock liga o ambiente virtual, escolhido no app Ambientes.") {
         KeyValue("Rastreamento de cabeça", decision.headTracking)
         if (decision.mode == com.hyperxr.capabilities.XrMode.VR_SBS) Note("Sem câmera utilizável agora: o modo VR fica sempre ligado.", HxColors.warn)
@@ -442,7 +441,11 @@ private fun GeminiCard(a: MainActivity) {
                 ids = com.hyperxr.assistant.GeminiClient({ g.key }).models()
                 "Chave aceita. Modelos disponíveis: ${ids.size}"
             } catch (e: com.hyperxr.assistant.GeminiException) {
-                if (e.kind == com.hyperxr.assistant.GeminiException.Kind.KEY) "O Gemini não aceitou esta chave." else "Sem resposta do Gemini. Confira a internet e tente de novo."
+                when {
+                    e.kind != com.hyperxr.assistant.GeminiException.Kind.KEY -> "Sem resposta do Gemini. Confira a internet e tente de novo."
+                    e.fromGoogle.isNotEmpty() -> "O Google reconheceu a chave, mas não permite o uso: ${e.fromGoogle}"
+                    else -> "O Google diz que esta chave está errada ou incompleta. Toque em Apagar a chave, copie a chave inteira com o botão de copiar do Google AI Studio e cole de novo."
+                }
             }
             a.runOnUiThread { found = ids; result = text; testing = false }
         }.start()
@@ -462,9 +465,11 @@ private fun GeminiCard(a: MainActivity) {
         } else {
             androidx.compose.material3.OutlinedTextField(typed, { typed = it }, Modifier.fillMaxWidth(), singleLine = true,
                 label = { Text("Chave de API do Gemini") }, visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
+            if (typed.isNotBlank() && !com.hyperxr.assistant.GeminiClient.looksLikeKey(com.hyperxr.assistant.GeminiClient.cleanKey(typed)))
+                Note("Isto não parece uma chave do Gemini. Ela começa com AIza ou AQ. e é uma sequência longa de letras e números.", HxColors.warn)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = {
-                    result = try { g.key = typed; typed = ""; hasKey = g.hasKey; "" } catch (t: Throwable) { "Este celular não conseguiu guardar a chave." }
+                    result = try { g.key = com.hyperxr.assistant.GeminiClient.cleanKey(typed); typed = ""; hasKey = g.hasKey; "" } catch (t: Throwable) { "Este celular não conseguiu guardar a chave." }
                     if (hasKey) test()
                 }, enabled = typed.isNotBlank()) { Text("Salvar") }
                 OutlinedButton(onClick = {
@@ -473,8 +478,8 @@ private fun GeminiCard(a: MainActivity) {
             }
         }
         if (result.isNotEmpty()) Note(result, HxColors.text)
-        ChoiceRow("Idioma da fala", listOf("", "fil-PH", "en-US", "pt-BR", "es-ES", "ru-RU"), speech, { c ->
-            when (c) { "" -> "Idioma do celular"; "fil-PH" -> "Filipino (Tagalog)"; "en-US" -> "English"; "pt-BR" -> "Português"; "es-ES" -> "Español"; else -> "Русский" }
+        ChoiceRow("Idioma da fala", listOf("", "fil-PH", "en-US"), speech, { c ->
+            when (c) { "" -> "Idioma do celular"; "fil-PH" -> "Filipino (Tagalog)"; else -> "English" }
         }) { v -> speech = v; g.speechLanguage = v }
         Note("A cada passo, uma foto da janela da frente e o seu pedido vão para o Google. No plano grátis o Google pode usar esses dados para melhorar os produtos: não use com senhas, banco ou conversas privadas abertos na janela.")
         Note("Para não pagar nada, crie a chave num projeto do Google sem faturamento.")

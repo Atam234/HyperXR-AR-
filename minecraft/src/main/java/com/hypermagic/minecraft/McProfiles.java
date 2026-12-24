@@ -117,7 +117,7 @@ public final class McProfiles {
      * QuestCraft's list (and Modrinth for ViveMonkeCraft), exactly as QuestCraft does.
      */
     public static void prepare(Activity activity, Profile p, Progress progress) throws Exception {
-        if (!McRuntime.supported()) throw new IOException("Este celular não é ARM 64 bits; o Java do QuestCraft só existe para ARM 64.");
+        if (!McRuntime.supported()) throw new IOException("This phone is not 64-bit ARM; QuestCraft's Java only exists for ARM 64.");
         Constants.initConstants(activity);
         McRuntime.installAll(activity, (what, f) -> progress.step(what));
         String version = version(activity, p);
@@ -126,37 +126,37 @@ public final class McProfiles {
         File savesBackup = new File(Constants.USER_HOME, "saves-" + p.name().toLowerCase(java.util.Locale.ROOT));
         if (instance != null && (instance.classpath == null || !version.equals(instance.versionName))) {
             // half-installed or another Minecraft version: reinstall, keeping the worlds
-            progress.step("Trocando para o Minecraft " + version);
+            progress.step("Switching to Minecraft " + version);
             File saves = new File(instance.gameDir, "saves");
             File keep = savesBackup.exists() ? new File(savesBackup.getPath() + "-" + System.currentTimeMillis()) : savesBackup;
-            if (saves.isDirectory() && !saves.renameTo(keep)) throw new IOException("Não deu para guardar os mundos antes de trocar de versão.");
+            if (saves.isDirectory() && !saves.renameTo(keep)) throw new IOException("Could not back up the worlds before changing version.");
             InstanceHandler.delete(instances, instance);
             instance = null;
         }
         if (instance == null) {
-            progress.step("Baixando o Minecraft " + version + " e o Fabric");
+            progress.step("Downloading Minecraft " + version + " and Fabric");
             instance = API.createNewInstance(activity, instances, p.instanceName, true, version, "Fabric", null);
             if (instance.installing != null) {
                 try {
                     instance.installing.join();
                 } catch (Exception e) {
                     InstanceHandler.delete(instances, instance);
-                    throw new IOException("A instalação parou: " + (e.getCause() != null ? e.getCause().getMessage() : e.getMessage()));
+                    throw new IOException("The installation stopped: " + (e.getCause() != null ? e.getCause().getMessage() : e.getMessage()));
                 }
             }
             File saves = new File(instance.gameDir, "saves");
             if (savesBackup.isDirectory() && !saves.exists()) savesBackup.renameTo(saves);
         } else {
-            progress.step("Atualizando os mods do QuestCraft");
+            progress.step("Updating the QuestCraft mods");
             instance.updateMods(instances);
         }
         if (p == Profile.GORILLACRAFT) {
-            progress.step("Adicionando o ViveMonkeCraft (movimento de gorila)");
+            progress.step("Adding ViveMonkeCraft (gorilla movement)");
             addViveMonkeCraft(instances, instance);
             writeGorillaTuning(instance);
         }
         tuneForPhone(instance, p);
-        progress.step("Pronto");
+        progress.step("Ready");
     }
 
     /** Starts the game in its own process. */
@@ -170,7 +170,7 @@ public final class McProfiles {
         String url = "https://api.modrinth.com/v2/project/vivemonkecraft/version?loaders="
                 + URLEncoder.encode("[\"fabric\"]", "UTF-8") + "&game_versions=" + URLEncoder.encode("[\"" + instance.versionName + "\"]", "UTF-8");
         JSONArray versions = new JSONArray(get(url));
-        if (versions.length() == 0) throw new IOException("O ViveMonkeCraft não tem versão para o Minecraft " + instance.versionName);
+        if (versions.length() == 0) throw new IOException("ViveMonkeCraft has no version for Minecraft " + instance.versionName);
         JSONObject v = versions.getJSONObject(0);
         JSONArray files = v.getJSONArray("files");
         JSONObject file = files.getJSONObject(0);
@@ -189,7 +189,7 @@ public final class McProfiles {
         String sha512 = file.optJSONObject("hashes") != null ? file.getJSONObject("hashes").optString("sha512", "") : "";
         if (!sha512.isEmpty() && !sha512.equalsIgnoreCase(hash(jar, "SHA-512"))) {
             jar.delete();
-            throw new IOException("O arquivo do ViveMonkeCraft veio diferente do publicado no Modrinth.");
+            throw new IOException("The ViveMonkeCraft file differs from the one published on Modrinth.");
         }
     }
 

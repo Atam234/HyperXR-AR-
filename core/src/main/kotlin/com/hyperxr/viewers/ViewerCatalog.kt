@@ -44,7 +44,7 @@ object ViewerCatalog {
         val source: Source = Source.ESTIMATED,
         val note: String = "",
     ) {
-        val title get() = "$brand $name"
+        val title get() = if (name.startsWith(brand)) name else "$brand $name"
     }
 
     private fun v(id: String, brand: String, name: String, year: Int, fov: Float, sep: Float, k1: Float, k2: Float, button: Button, adj: Boolean,

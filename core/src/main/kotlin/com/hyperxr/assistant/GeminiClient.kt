@@ -16,8 +16,8 @@ import java.util.Base64
 /** A Gemini model the user can pick. [thinking]: accepts the thinkingLevel option. */
 data class GeminiModel(val id: String, val label: String, val note: String, val thinking: Boolean = false)
 
-/** Why a request to Gemini failed. */
-class GeminiException(val kind: Kind, detail: String = "") : Exception("$kind $detail") {
+/** Why a request to Gemini failed. [fromGoogle]: Google's explanation of a key it knows but refuses. */
+class GeminiException(val kind: Kind, detail: String = "", val fromGoogle: String = "") : Exception("$kind $detail") {
     enum class Kind { KEY, QUOTA, NETWORK, MODEL, BLOCKED, SERVER }
 }
 
@@ -38,6 +38,13 @@ class GeminiClient(
             GeminiModel("gemini-flash-latest", "Gemini Flash", "Equilibrado"),
             GeminiModel("gemini-flash-lite-latest", "Gemini Flash-Lite", "O mais leve; costuma ter mais pedidos grátis"),
         )
+        private val KEY_SHAPE = Regex("AIza[A-Za-z0-9_-]{35}|AQ\\.[A-Za-z0-9_.-]{20,}")
+        /** The key inside what was pasted: copying on a phone brings spaces, line breaks and labels along. */
+        fun cleanKey(pasted: String): String {
+            val s = pasted.filterNot { it.isWhitespace() || it == '\u200b' || it == '\ufeff' }
+            return KEY_SHAPE.find(s)?.value ?: s
+        }
+        fun looksLikeKey(key: String) = KEY_SHAPE.matches(key)
         private const val MINUTE = 60_000L
         private val NOT_CHAT = listOf("tts", "image", "live", "embedding", "audio", "robotics", "computer-use", "transcribe", "translate")
     }
@@ -124,9 +131,12 @@ class GeminiClient(
     }
 
     private fun failure(code: Int, text: String, model: String): GeminiException {
-        val reason = (runCatching { parse(text) }.getOrNull()?.get("error") as? JsonObject)?.str("status").orEmpty()
+        val error = runCatching { parse(text) }.getOrNull()?.get("error") as? JsonObject
+        val reason = error?.str("status").orEmpty()
         return when {
-            text.contains("API_KEY_INVALID") || code == 401 || code == 403 -> GeminiException(GeminiException.Kind.KEY, "$code $reason")
+            text.contains("API_KEY_INVALID") || code == 401 -> GeminiException(GeminiException.Kind.KEY, "$code $reason")
+            // a real key that may not be used: Google's own words say why (API off, key restricted or blocked)
+            code == 403 -> GeminiException(GeminiException.Kind.KEY, "$code $reason", error?.str("message").orEmpty().take(300))
             code == 429 -> {
                 // a daily limit lasts for hours, a per-minute one is over soon
                 val daily = text.contains("PerDay") || Regex("limit: 0\\b").containsMatchIn(text)

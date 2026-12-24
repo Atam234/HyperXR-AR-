@@ -265,8 +265,6 @@ data class OnboardingSettings(
 data class HyperSettings(
     val version: Int = CURRENT_VERSION,
     val xrMode: XrModePreference = XrModePreference.AUTO,
-    /** Language of the texts: "pt", "en", "es", "ru", or "" to follow the phone. */
-    val language: String = "",
     val launcher: LauncherSettings = LauncherSettings(),
     val graphics: GraphicsSettings = GraphicsSettings(),
     val performance: PerformanceSettings = PerformanceSettings(),

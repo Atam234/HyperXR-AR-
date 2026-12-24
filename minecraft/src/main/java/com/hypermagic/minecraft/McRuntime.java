@@ -104,7 +104,7 @@ public final class McRuntime {
             String[] n = NATIVES[i];
             File f = new File(dir, n[0]);
             if (f.length() == Long.parseLong(n[2]) && n[1].equals(sha256(f))) continue;
-            progress.step("Baixando " + n[0], i / (float) NATIVES.length);
+            progress.step("Downloading " + n[0], i / (float) NATIVES.length);
             download(LFS + "jniLibs/arm64-v8a/" + n[0], f, n[1]);
         }
     }
@@ -130,10 +130,10 @@ public final class McRuntime {
         File jre = jreDir(ctx);
         File stamp = new File(jre, ".hypermagic-sha256");
         if (!force && new File(jre, "lib/server/libjvm.so").exists() && JRE_SHA256.equals(readSmall(stamp))) return;
-        progress.step("Baixando o Java 22 (" + JRE_BYTES / 1_000_000 + " MB)", 0f);
+        progress.step("Downloading Java 22 (" + JRE_BYTES / 1_000_000 + " MB)", 0f);
         File zip = new File(ctx.getCacheDir(), "JRE.zip");
         download(JRE_URL, zip, JRE_SHA256);
-        progress.step("Instalando o Java 22", 0.5f);
+        progress.step("Installing Java 22", 0.5f);
         deleteTree(jre);
         unzip(zip, jre);
         zip.delete();
@@ -174,13 +174,13 @@ public final class McRuntime {
             String got = sha256(tmp);
             if (sha256 != null && !sha256.equals(got)) {
                 tmp.delete();
-                throw new IOException("arquivo diferente do esperado: " + out.getName());
+                throw new IOException("file differs from the expected one: " + out.getName());
             }
             if (out.exists()) out.delete();
-            if (!tmp.renameTo(out)) throw new IOException("não deu para salvar " + out);
+            if (!tmp.renameTo(out)) throw new IOException("could not save " + out);
             return;
         }
-        throw new IOException("redirecionamentos demais: " + url);
+        throw new IOException("too many redirects: " + url);
     }
 
     static String sha256(File f) {
@@ -210,7 +210,7 @@ public final class McRuntime {
             while (entries.hasMoreElements()) {
                 ZipEntry e = entries.nextElement();
                 File f = new File(dest, e.getName());
-                if (!f.getCanonicalPath().startsWith(root)) throw new IOException("entrada fora da pasta: " + e.getName());
+                if (!f.getCanonicalPath().startsWith(root)) throw new IOException("entry outside the folder: " + e.getName());
                 if (e.isDirectory()) { f.mkdirs(); continue; }
                 f.getParentFile().mkdirs();
                 try (InputStream in = z.getInputStream(e); OutputStream o = new FileOutputStream(f)) {

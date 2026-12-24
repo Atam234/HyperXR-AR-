@@ -133,4 +133,18 @@ class GeminiAgentTest {
         assertTrue(GeminiAgent.isYes("Oo, sige")); assertTrue(GeminiAgent.isNo("Hindi")); assertTrue(GeminiAgent.isStop("Tigil!"))
         assertTrue(GeminiAgent.isYes("Да")); assertTrue(GeminiAgent.isNo("Não")); assertFalse(GeminiAgent.isYes("hanapin mo"))
     }
+
+    @Test fun pastedKeysAreCleaned() {
+        val key = "AIza" + "x".repeat(35)
+        assertEquals(key, GeminiClient.cleanKey(" API key: ${key.take(20)}\n${key.drop(20)} "))
+        assertTrue(GeminiClient.looksLikeKey(key))
+        assertTrue(!GeminiClient.looksLikeKey("gen-lang-client-0123456789"))
+    }
+
+    @Test fun refusedKeysSayWhy() {
+        reply = { 403 to """{"error":{"status":"PERMISSION_DENIED","message":"API disabled"}}""" }
+        val e = org.junit.Assert.assertThrows(GeminiException::class.java) { client.models() }
+        assertEquals(GeminiException.Kind.KEY, e.kind)
+        assertEquals("API disabled", e.fromGoogle)
+    }
 }

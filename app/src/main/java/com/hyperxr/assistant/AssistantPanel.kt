@@ -50,8 +50,8 @@ class AssistantPanel(
             c.button("stop", "Parar", c.pad, c.h - 110f, c.w - 2 * c.pad, 80f, accent = true) { a.stop() }
         } else if (a.waitingYes) {
             val bw = (c.w - 2 * c.pad - 20f) / 2
-            c.button("yes", "Sim", c.pad, c.h - 110f, bw, 80f, accent = true) { a.ask("sim") }
-            c.button("no", "Não", c.pad + bw + 20f, c.h - 110f, bw, 80f) { a.ask("não") }
+            c.button("yes", "Sim", c.pad, c.h - 110f, bw, 80f, accent = true) { a.ask("yes") }
+            c.button("no", "Não", c.pad + bw + 20f, c.h - 110f, bw, 80f) { a.ask("no") }
         } else {
             val bw = (c.w - 2 * c.pad - 20f) / 2
             c.button("talk", "Falar", c.pad, c.h - 110f, bw, 80f, accent = true, enabled = !a.busy) { listen() }
