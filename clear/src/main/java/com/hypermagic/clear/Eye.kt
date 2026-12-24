@@ -22,8 +22,8 @@ import android.view.Surface
 import com.hyperxr.headtracking.GrayImage
 import kotlin.math.abs
 
-/** The back camera: one stream for the screen, and a small one for [Head] when the camera does the tracking. */
-class Eye(private val context: Context, private val head: Head) {
+/** The back camera: one stream for the screen, and a small one for [Hands], and for [Head] when the camera does the tracking. */
+class Eye(private val context: Context, private val head: Head, private val hands: Hands) {
     /** Half the field of view, as tangents. */
     @Volatile var tanX = 0.61f; private set
     @Volatile var tanY = 0.46f; private set
@@ -80,8 +80,8 @@ class Eye(private val context: Context, private val head: Head) {
         session = null; reader?.close(); surface?.release()
         texture.setDefaultBufferSize(size.width, size.height)
         surface = Surface(texture)
-        reader = if (!head.byCamera) null else ImageReader.newInstance(small.width, small.height, ImageFormat.YUV_420_888, 3).apply {
-            setOnImageAvailableListener({ r -> runCatching { r.acquireLatestImage()?.use { track(it, smallTan) } } }, handler)
+        reader = ImageReader.newInstance(small.width, small.height, ImageFormat.YUV_420_888, 3).apply {
+            setOnImageAvailableListener({ r -> runCatching { r.acquireLatestImage()?.use { hands.offer(it, smallTan, takenAt(it.timestamp)); if (head.byCamera) track(it, smallTan) } } }, handler)
         }
         cm.openCamera(id, object : CameraDevice.StateCallback() {
             override fun onOpened(d: CameraDevice) { if (!wanted) { d.close(); return }; device = d; retries = 0; guarded { configure(d) } }
@@ -146,7 +146,7 @@ class Eye(private val context: Context, private val head: Head) {
     }
 
     fun stop() {
-        wanted = false; hasPicture = false
+        wanted = false; hasPicture = false; hands.rest()
         handler.post {
             runCatching { session?.close() }; session = null
             runCatching { device?.close() }; device = null

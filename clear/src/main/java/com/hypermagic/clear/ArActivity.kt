@@ -34,8 +34,11 @@ import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.egl.EGLDisplay
 import kotlin.math.abs
 import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.hypot
 import kotlin.math.max
+import kotlin.math.sin
 
 /** The AR view: the room, one large window, and a bar of buttons under it, used by looking, by the headset's button or by voice. */
 class ArActivity : Activity() {
@@ -44,6 +47,7 @@ class ArActivity : Activity() {
     private lateinit var prefs: Prefs
     private lateinit var head: Head
     private lateinit var eye: Eye
+    private lateinit var hands: Hands
     private lateinit var gl: GLSurfaceView
     private lateinit var renderer: Renderer
     private lateinit var page: Page
@@ -68,10 +72,10 @@ class ArActivity : Activity() {
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
-        prefs = Prefs(this); size = prefs.size; view = if (checkSelfPermission(android.Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED) 0 else 2; look = prefs.lookToClick
+        prefs = Prefs(this); size = prefs.size; view = if (checkSelfPermission(android.Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED) 0 else 2; look = prefs.lookToClick || view == 2   // without the camera no hand is seen
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         if (Build.VERSION.SDK_INT >= 28) window.attributes = window.attributes.apply { layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES }
-        head = Head(this, debuggable && intent.getBooleanExtra("cam", false)); eye = Eye(this, head); voice = Voice(this)
+        head = Head(this, debuggable && intent.getBooleanExtra("cam", false)); hands = Hands(this, head, { pressed = true; signAt = SystemClock.uptimeMillis() }) { ui.post { if (!look) autoPress(true); say("Hand signs do not work on this phone. Auto press is on") } }; eye = Eye(this, head, hands); voice = Voice(this)
         page = Page(this, ::say) { on -> theater = on; bar() }
         movie = Movie(this, { aspect = movie.aspect; bar() }, ::say)
         scene.items += listOf(home, dock, keys)
@@ -121,7 +125,8 @@ class ArActivity : Activity() {
         resumed = true; hideBars()
         val d = if (Build.VERSION.SDK_INT >= 30) display else @Suppress("DEPRECATION") windowManager.defaultDisplay
         head.rotation = d?.rotation ?: 1; scene.turned = head.rotation == 3
-        placing = Placing()   // the window comes to where you look now
+        // back after a while: the window waits in its place; only if the room is not recognised does it come to you
+        if (placing.done && head.byCamera && head.frames > 0) { head.lose(); returned = SystemClock.uptimeMillis() } else { placing = Placing(); placeA = 0f; placeY = 0f }
         head.start(); gl.onResume(); page.resume()
         cameraTexture?.let { eye.start(it, view < 2) }
         ui.postDelayed({ eye.error?.let { say(it) } }, 6000)
@@ -134,7 +139,7 @@ class ArActivity : Activity() {
     }
     override fun onDestroy() {
         ui.removeCallbacksAndMessages(null)
-        voice.cancel(); movie.close(); page.close(); eye.shutdown(); head.shutdown()
+        voice.cancel(); movie.close(); page.close(); eye.shutdown(); hands.shutdown(); head.shutdown()
         super.onDestroy()
     }
     override fun onNewIntent(i: Intent) { super.onNewIntent(i); i.data?.let { playVideo(it) }; test(i) }
@@ -143,9 +148,10 @@ class ArActivity : Activity() {
     private fun test(i: Intent) {
         if (!debuggable) return
         eye.wide = i.getBooleanExtra("wide", eye.wide)
-        nap = i.getIntExtra("nap", nap.toInt()).toLong()
+        nap = i.getIntExtra("nap", nap.toInt()).toLong(); hands.rest = i.getIntExtra("rest", hands.rest.toInt()).toLong()
+        i.getStringExtra("hand")?.let { hands.photo = android.graphics.BitmapFactory.decodeFile(it) }
         i.getStringExtra("say")?.let { command(it) }; i.getStringExtra("hear")?.let { heard(it) }; i.getStringExtra("press")?.let { press(it) }; i.getStringExtra("open")?.let { openPage(it) }
-        Log.i(TAG, "fps %.0f, quality %d, byCamera %s, camera %s, error %s, yaw %.1f, seen %d, lost %d, placed %s".format(fps, renderer.quality, head.byCamera, eye.size, eye.error, Math.toDegrees(head.yaw.toDouble()), head.frames, head.lost, placing.done))
+        Log.i(TAG, "fps %.0f, quality %d, byCamera %s, camera %s, error %s, yaw %.1f, seen %d, lost %d, placed %s, hand %s %.0f ms, at %.2f %.2f, searching %s".format(fps, renderer.quality, head.byCamera, eye.size, eye.error, Math.toDegrees(head.yaw.toDouble()), head.frames, head.lost, placing.done, hands.sign, hands.costMs, placeA, placeY, head.searching))
     }
     /** Test builds: time (ms) to leave the slow emulator between frames. */
     @Volatile private var nap = 0L
@@ -170,6 +176,24 @@ class ArActivity : Activity() {
     private var dockAlpha = 1f; private var cursor = 1f
     @Volatile var fps = 0f; private set
 
+    // where the window was put, away from straight ahead
+    @Volatile private var placeA = 0f; @Volatile private var placeY = 0f
+    private var held = false; private var gripA = 0f; private var gripY = 0f
+    @Volatile private var signAt = 0L; @Volatile private var returned = 0L
+
+    /** While an open palm is up, the window goes where the hand goes; lowered, it stays there. */
+    private fun carry(dt: Float) {
+        val p = if (placing.done) hands.palm else null
+        if (p == null) { held = false; return }
+        if (!held) { held = true; gripA = turn(placeA - p.a); gripY = placeY - p.y }
+        val k = 1f - exp(-dt * 12f)
+        placeA = turn(placeA + turn(p.a + gripA - placeA) * k)
+        placeY += ((p.y + gripY).coerceIn(-0.6f, 0.9f) - placeY) * k
+        lastUsed = SystemClock.uptimeMillis()
+    }
+    private fun turn(a: Float) = atan2(sin(a), cos(a))
+    private fun centre() { placeA = 0f; placeY = 0f; head.recenter() }
+
     @Volatile private var placing = Placing(); private var guardA = 0f; private var guardY = 0f; private var guardMode: Mode? = null; private var guarded = true
 
     private fun frame(r: Renderer) {
@@ -189,8 +213,10 @@ class ArActivity : Activity() {
         val asp = if (m == Mode.MOVIE) aspect else if (theater) 16f / 9f else if (m == Mode.HOME) 1024f / 580f else 4f / 3f
         var w = windowWidth(showCamera, big, m == Mode.HOME, size, r.camTanX * scene.zoom, r.camTanY * scene.zoom * 2 * asp); var h = w / asp
         val tallest = 1.05f * size; if (h > tallest) { w *= tallest / h; h = tallest }
+        carry(dt)
+        scene.solid += ((if (hands.seen && showCamera) 0.55f else 1f) - scene.solid) * (dt * 6f).coerceAtMost(1f)
         val mid = if (big) 0.06f else 0.12f
-        fun put(a: Area, width: Float, top: Float, bottom: Float) { a.yaw = 0f; a.width = width * z; a.top = top * z; a.bottom = bottom * z }
+        fun put(a: Area, width: Float, top: Float, bottom: Float) { a.yaw = placeA; a.width = width * z; a.top = top * z + placeY; a.bottom = bottom * z + placeY }
         put(scene.area, w, mid + h / 2, mid - h / 2); put(home.area, w, mid + h / 2, mid - h / 2)
         val under = mid - h / 2 - 0.03f
         for (i in listOf(dock, keys)) put(i.area, 1f, under, under - i.sheet.h / 1024f)
@@ -201,6 +227,10 @@ class ArActivity : Activity() {
         scene.head.rotate(dir.set(0f, 0f, -1f), dir)
         val a = atan2(dir.x, -dir.z); val y = dir.y / max(hypot(dir.x, dir.z), 0.05f)
         val now = SystemClock.uptimeMillis()
+        if (returned > 0 && (!head.searching || now - returned > 4000)) {
+            if (head.searching) { placing = Placing(); placeA = 0f; placeY = 0f }
+            returned = 0
+        }
         if (!placing.done) {
             head.recenter()
             val yaw = head.yaw
@@ -216,8 +246,9 @@ class ArActivity : Activity() {
         val item = scene.items.firstOrNull { it.on && it.area.contains(a, y) && it.alpha > 0.15f }
         val button = item?.sheet?.hit(item.area.u(a), item.area.v(y))
         val onWindow = m == Mode.PAGE && item == null && scene.area.contains(a, y)
-        scene.markOn = button != null
-        if (button != null && item != null) {
+        scene.markOn = button != null || held
+        if (held) scene.area.let { scene.mark.yaw = it.yaw; scene.mark.width = it.width; scene.mark.top = it.top; scene.mark.bottom = it.bottom }
+        else if (button != null && item != null) {
             val g = item.area; val s = item.sheet; val b = button.box; val th = g.top - g.bottom
             scene.mark.yaw = g.yaw + (b.centerX() / s.w - 0.5f) * g.width; scene.mark.width = b.width() / s.w * g.width
             scene.mark.top = g.top - b.top / s.h * th; scene.mark.bottom = g.top - b.bottom / s.h * th
@@ -227,7 +258,7 @@ class ArActivity : Activity() {
         if (click) {
             lastUsed = now; buttonLook.clear(); pageLook.clear(); settle.clear(); armed = null
             if (button != null) act(button.id) else if (onWindow) tapPage(a, y) else if (m == Mode.MOVIE && scene.area.contains(a, y)) act("play")
-        } else if (!guarded) {
+        } else if (!guarded && !held) {
             // with auto press off, looking still works on its own switch, to turn it on again
             if (buttonLook.update(button?.id?.takeIf { look || it == "auto" }, a, y, 1f, dt * 1000)) { lastUsed = now; act(button!!.id) }
             turn = buttonLook.progress
@@ -237,12 +268,13 @@ class ArActivity : Activity() {
             if (pageLook.update(armed, a, y, reach * 1.6f, dt * 1000)) { armed = null; tapPage(a, y) }
             turn = max(turn, pageLook.progress)
         }
+        if (now - signAt < 350) turn = 1f   // the sign was seen
         scene.cursorA = a; scene.cursorY = y; scene.progress = turn
         val busy = button != null || now - movedAt < 2500 || turn > 0f
         cursor += ((if (busy && !(big && item == null)) 1f else 0f) - cursor) * (dt * 6f).coerceAtMost(1f); scene.cursor = cursor
 
         // the bar steps back while something is watched
-        val near = abs(a) < 0.62f * z && y < dock.area.top + 0.05f * z && y > dock.area.bottom - 0.15f * z
+        val near = abs(turn(a - placeA)) < 0.62f * z && y < dock.area.top + 0.05f * z && y > dock.area.bottom - 0.15f * z
         val want = if (m == Mode.HOME || near || now - lastUsed < 3500) 1f else if (big) 0f else 0.3f
         dockAlpha += (want - dockAlpha) * (dt * 5f).coerceAtMost(1f); dock.alpha = dockAlpha
     }
@@ -295,7 +327,7 @@ class ArActivity : Activity() {
                 "smaller" -> { size = (size - 0.1f).coerceAtLeast(0.7f); prefs.size = size }
                 "bigger" -> { size = (size + 0.1f).coerceAtMost(1.4f); prefs.size = size }
                 "view" -> setView((view + 1) % 3)
-                "center" -> head.recenter()
+                "center" -> centre()
                 "play" -> { movie.toggle() }
                 "less" -> movie.skip(-10_000)
                 "more" -> movie.skip(10_000)
@@ -321,7 +353,7 @@ class ArActivity : Activity() {
 
     private fun drawHome() {
         val cells = TILES.map { it.id to it.name } + prefs.videos.take(3).mapIndexed { i, v -> "video:$i" to v.second }
-        home.sheet.draw(Sheet.grid(cells, 3, 40f, 140f, 984f, 545f), "HyperMagic Clear", if (look) "Look at a button until the ring closes" else "Auto press is off: use the headset's button", big = true)
+        home.sheet.draw(Sheet.grid(cells, 3, 40f, 140f, 984f, 545f), "HyperMagic Clear", if (look) "Look at a button until the ring closes" else "Look at a button, then 👍 or 👌. Open palm moves the window", big = true)
     }
 
     private fun bar() {
@@ -341,7 +373,7 @@ class ArActivity : Activity() {
         keys.sheet.draw(Sheet.grid(rows, 10, 20f, 58f, 1004f, 354f, gap = 8f) +
             Sheet.grid(listOf("mic" to "Type mic", "auto" to if (look) "Auto press on" else "Auto press off", "clear" to "Clear", "hide" to "Hide"), 4, 20f, 366f, 1004f, 436f, gap = 8f) +
             Sheet.grid(listOf("space" to "Space", "del" to "Delete", "enter" to "Enter"), 3, 20f, 444f, 1004f, 514f, gap = 8f),
-            note = note.ifEmpty { "Press Type mic and speak, or look at the letters" }, strong = lit() + "enter")
+            note = note.ifEmpty { "Press Type mic and speak, or look at a letter and press" }, strong = lit() + "enter")
     }
 
     /** The microphones, and the switch while it is on. */
@@ -349,7 +381,7 @@ class ArActivity : Activity() {
 
     private fun autoPress(on: Boolean) {
         look = on; prefs.lookToClick = on; drawHome()
-        say(if (on) "Auto press is on" else "Auto press is off. Look at the switch to turn it on")
+        say(if (on) "Auto press is on" else "Auto press is off. Press with 👍 or 👌")
     }
 
     // ------------------------------------------------------------------ the headset's button, controllers, keyboards
@@ -454,7 +486,7 @@ class ArActivity : Activity() {
                 when (val c = s.cmd) {
                     is VoiceCommand.OpenApp -> { press(c.appId); say("Opening ${c.title}"); return nextPage() }
                     is VoiceCommand.Search -> { openPage(UrlInput.resolve(c.query)); say("Searching for “${c.query}”"); return nextPage() }
-                    VoiceCommand.Recenter -> head.recenter()
+                    VoiceCommand.Recenter -> centre()
                     VoiceCommand.CloseWindows, VoiceCommand.HideWindows, VoiceCommand.Library -> goHome()
                     is VoiceCommand.Background -> if (c.choice == "camera") setView(0) else if (c.choice == "dim") setView(1) else return say("That is not in this app")
                     else -> return say("That is not in this app")

@@ -10,7 +10,8 @@ class Prefs(c: Context) {
     var eyes: Float get() = p.getFloat("eyes", 63f); set(v) = p.edit().putFloat("eyes", v).apply()
     /** Size of the windows, 1 = normal. */
     var size: Float get() = p.getFloat("size", 1f); set(v) = p.edit().putFloat("size", v.coerceIn(0.7f, 1.4f)).apply()
-    var lookToClick: Boolean get() = p.getBoolean("look", true); set(v) = p.edit().putBoolean("look", v).apply()
+    /** Off unless switched on: hand signs press. (Before 1.2 the setting was called "look" and was on.) */
+    var lookToClick: Boolean get() = p.getBoolean("autoPress", false); set(v) = p.edit().putBoolean("autoPress", v).apply()
     var asked: Boolean get() = p.getBoolean("asked", false); set(v) = p.edit().putBoolean("asked", v).apply()
     /** Videos the user picked: "uri\ttitle", newest first. */
     var videos: List<Pair<String, String>>

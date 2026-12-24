@@ -45,7 +45,7 @@ class Head(context: Context, forceCamera: Boolean = false) : SensorEventListener
     private val spin = Vec3()
     private var haveSensor = false
 
-    private var visual: VisualGyro? = null
+    @Volatile private var visual: VisualGyro? = null
     private val pending = AtomicReference<GrayImage?>(null)
     private val seen = Quat()          // newest camera rotation
     private var haveSeen = false
@@ -90,7 +90,7 @@ class Head(context: Context, forceCamera: Boolean = false) : SensorEventListener
     // ------------------------------------------------------------------ camera
     /** A small grey picture, the right way up; [fx], [fy] in its pixels. Camera thread. */
     fun picture(img: GrayImage, fx: Float, fy: Float) {
-        if (visual == null) visual = VisualGyro(fx, fy, img.w / 2f, img.h / 2f).also { v ->
+        if (visual == null) visual = VisualGyro(fx, fy, img.w / 2f, img.h / 2f, robust = true).also { v ->
             // starts where the sensors are, so nothing jumps when the camera takes over
             val now = Quat()
             if (synchronized(lock) { if (haveSensor) now.set(quats[(n - 1) and 255]); haveSensor }) v.reset(worldFix.mul(now, Quat()).mul(fix, Quat()).normalize())
@@ -100,6 +100,14 @@ class Head(context: Context, forceCamera: Boolean = false) : SensorEventListener
     }
     @Volatile var frames = 0; private set
     @Volatile var lost = 0; private set
+    /** The room has not been recognised again yet. */
+    @Volatile var searching = false; private set
+    /** The phone may have moved unseen (the app was left): look for the room again. */
+    fun lose() { if (byCamera) { searching = true; handler.post { visual?.lose(); searching = visual?.lost == true } } }
+    /** A hand in the picture, see [VisualGyro.ignore]. */
+    fun ignore(box: FloatArray?) { visual?.ignore = box }
+    /** Head rotation when a picture was taken, not smoothed. */
+    fun at(ns: Long, out: Quat): Boolean = if (byCamera) synchronized(lock) { if (haveSeen) yaw0.mul(seen, out).normalize(); haveSeen } else poseAt(ns, out)
     private fun headUp() = fix.conjugate(Quat()).rotate(Vec3(up.x, up.y, up.z))
 
     private fun follow() {
@@ -115,7 +123,7 @@ class Head(context: Context, forceCamera: Boolean = false) : SensorEventListener
             lastSensor.set(h); haveLast = true
         }
         if (haveUp) headUp().let { if (it.length() in 9.3f..10.3f) v.applyGravity(it, 0.02f) }
-        frames++; if (!ok) lost++
+        frames++; if (!ok) lost++; searching = v.lost
         synchronized(lock) { seen.set(v.orientation); haveSeen = true }
     }
 

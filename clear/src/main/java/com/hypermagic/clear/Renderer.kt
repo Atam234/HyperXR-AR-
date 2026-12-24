@@ -21,6 +21,8 @@ class Scene {
     /** 0 none, 1 page, 2 movie. */
     var window = 0
     val area = Area()
+    /** Pages and videos turn see-through while a hand is up, so you see it. */
+    var solid = 1f
     class Item(val sheet: Sheet, val area: Area = Area()) { var alpha = 1f; var on = false }
     val items = ArrayList<Item>()
     val mark = Area(); var markOn = false
@@ -94,7 +96,7 @@ class Renderer(private val scene: Scene, private val before: (Renderer) -> Unit,
         if (scene.camera && camera.has) {
             use(video, eye, camTurn, 0f)
             f("uFlat", 1f); glUniform4f(at("uArea"), 0f, 2 * camTanX, camTanY, -camTanY)
-            f("uLight", scene.light); f("uSoft", 0.05f); f("uSharp", 0f); f("uFine", if (quality == 2) 1f else 0f); f("uRound", 0f)
+            f("uLight", scene.light); f("uSoft", 0.05f); f("uAlpha", 1f); f("uSharp", 0f); f("uFine", if (quality == 2) 1f else 0f); f("uRound", 0f)
             cameraMatrix(); glUniformMatrix4fv(at("uTex"), 1, false, mat, 0)
             glUniform2f(at("uHalf"), camTanX, camTanY)
             draw(OES, camera.tex)
@@ -104,13 +106,13 @@ class Renderer(private val scene: Scene, private val before: (Renderer) -> Unit,
         val s = when (scene.window) { 1 -> page; 2 -> movie; else -> null }
         if (s != null && s.has) {
             use(video, eye, q, scene.eyeShift); area(scene.area)
-            f("uLight", 1f); f("uSoft", 0f); f("uSharp", if (quality == 2) 0.35f else 0f); f("uFine", if (quality >= 1) 1f else 0f); f("uRound", 0.02f / scene.zoom)
+            f("uLight", 1f); f("uAlpha", scene.solid); f("uSoft", 0f); f("uSharp", if (quality == 2) 0.35f else 0f); f("uFine", if (quality >= 1) 1f else 0f); f("uRound", 0.02f / scene.zoom)
             Matrix.multiplyMM(mat, 0, s.m, 0, FLIP, 0); glUniformMatrix4fv(at("uTex"), 1, false, mat, 0)
             draw(OES, s.tex)
         }
         for (i in scene.items) if (i.on && i.alpha > 0.02f) {
             val t = i.sheet.texture(); if (t == 0) continue
-            use(sheet, eye, q, scene.eyeShift); area(i.area); f("uAlpha", i.alpha)
+            use(sheet, eye, q, scene.eyeShift); area(i.area); f("uAlpha", i.alpha * (0.4f + 0.6f * scene.solid))
             draw(GL_TEXTURE_2D, t)
         }
         if (scene.markOn) {
@@ -252,7 +254,7 @@ precision highp float;
 in vec2 vUv;
 uniform samplerExternalOES uImage;
 uniform mat4 uTex;
-uniform float uLight, uSoft, uSharp, uFine;
+uniform float uLight, uSoft, uSharp, uFine, uAlpha;
 out vec4 color;$ROUND
 vec3 at(vec2 uv) { return texture(uImage, (uTex * vec4(clamp(uv, 0.001, 0.999), 0.0, 1.0)).xy).rgb; }
 void main() {
@@ -267,6 +269,7 @@ void main() {
     float a = 1.0;
     if (uSoft > 0.0) { vec2 e = smoothstep(vec2(0.0), vec2(uSoft), min(vUv, 1.0 - vUv)); a = e.x * e.y; }
     else a = inside(vUv);
+    a *= uAlpha;
     color = vec4(c * uLight * a, a);
 }"""
 

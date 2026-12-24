@@ -95,6 +95,42 @@ class VisualGyroTest {
         assertTrue(g.keyframeCount >= 2)
     }
 
+    /** Horizontal motion blur over [deg] degrees of turn. */
+    private fun blurred(yaw: Float, deg: Float) = GrayImage(w, h).also { out ->
+        val parts = (0..4).map { render(yawPitch(yaw + deg * (it / 4f - 0.5f), 0f)) }
+        for (i in out.px.indices) out.px[i] = (parts.sumOf { it.px[i].toInt() and 0xff } / 5).toByte()
+    }
+
+    @Test fun robustFollowsAVeryFastBlurredTurnAndHoldsTheRoom() {
+        // a slow phone: 12 pictures a second, a quick look aside at up to 200 degrees a second and back
+        val yaws = listOf(0f, 0f, 3f, 12f, 28f, 44f, 56f, 60f, 60f, 57f, 45f, 29f, 13f, 4f, 0f, 0f, 0f, 0f, 0f, 0f)
+        fun end(robust: Boolean): Float {
+            val g = VisualGyro(f, f, w / 2f, h / 2f, robust = robust)
+            for ((i, y) in yaws.withIndex()) g.process(blurred(y, if (i == 0) 0f else (y - yaws[i - 1]) * 0.25f), i * 83_000_000L)
+            return VisualGyro.angleDeg(g.orientation, Quat())
+        }
+        println("fast look aside: plain ${end(false)} deg off, robust ${end(true)} deg off")
+        assertTrue("off by ${end(true)}", end(true) < 1f)
+    }
+
+    @Test fun robustFindsTheRoomAgainAfterTheCameraWasCovered() {
+        val g = VisualGyro(f, f, w / 2f, h / 2f, robust = true)
+        var i = 0
+        fun see(img: GrayImage) { g.process(img, i++ * 33_333_333L) }
+        for (k in 0..24) see(render(yawPitch(k * 2f, 0f)))
+        repeat(10) { see(GrayImage(w, h)) }                     // covered, while the head turns back
+        assertTrue(g.lost)
+        repeat(15) { see(render(yawPitch(5f, 0f))) }
+        val err = VisualGyro.angleDeg(g.orientation, expected(yawPitch(0f, 0f), yawPitch(5f, 0f)))
+        assertTrue("off by $err", err < 1f); assertTrue(!g.lost)
+    }
+
+    @Test fun robustIsNotFooledByAHand() {
+        val g = VisualGyro(f, f, w / 2f, h / 2f, robust = true)
+        repeat(20) { g.process(render(yawPitch(0f, 0f), (20 + it * 6) to 60), it * 33_333_333L) }
+        assertTrue(VisualGyro.angleDeg(g.orientation, Quat()) < 0.5f)
+    }
+
     @Test fun gravityLevelsTheView() {
         val g = VisualGyro(f, f, w / 2f, h / 2f)
         g.reset(Quat.fromAxisAngle(1f, 0f, 0f, 0.3f))  // believes it is pitched 17 degrees

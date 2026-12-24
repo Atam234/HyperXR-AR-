@@ -1,0 +1,130 @@
+package com.hypermagic.clear
+
+import android.content.Context
+import android.media.Image
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.SystemClock
+import android.util.Log
+import android.view.Surface
+import com.google.mediapipe.framework.image.ByteBufferImageBuilder
+import com.google.mediapipe.framework.image.MPImage
+import com.google.mediapipe.tasks.core.BaseOptions
+import com.google.mediapipe.tasks.core.Delegate
+import com.google.mediapipe.tasks.vision.core.RunningMode
+import com.google.mediapipe.tasks.vision.handlandmarker.HandLandmarker
+import com.hyperxr.math.Quat
+import com.hyperxr.math.Vec3
+import java.nio.ByteBuffer
+import kotlin.math.atan2
+import kotlin.math.hypot
+
+/**
+ * Finds one hand in the small camera picture and reads its sign, on the phone itself. It works on
+ * its own thread, below the drawing, and only looks a few times a second while there is no hand.
+ */
+class Hands(private val context: Context, private val head: Head, private val onPress: () -> Unit, private val onFail: () -> Unit) {
+    /** Where an open palm points in the room: direction and height like [Area]. */
+    class Palm(val a: Float, val y: Float)
+    @Volatile var palm: Palm? = null; private set
+    /** A hand is in the picture. */
+    @Volatile var seen = false; private set
+    @Volatile var sign = Sign.NONE; private set
+    @Volatile var costMs = 0f; private set
+
+    /** Test builds: rest (ms) between looks on the slow emulator; negative = no looks at all. */
+    @Volatile var rest = 0L
+
+    /** Test builds: a picture to look at instead of the camera's. */
+    @Volatile var photo: android.graphics.Bitmap? = null
+
+    private val thread = HandlerThread("hands", 5).apply { start() }
+    private val handler = Handler(thread.looper)
+    private var marker: HandLandmarker? = null
+    @Volatile private var failed = false
+    @Volatile private var busy = false
+    @Volatile private var nextAt = 0L
+    private var rgb: ByteBuffer? = null; private var bytes = ByteArray(0)
+    private val logic = SignLogic(); private var last = 0L; private var misses = 0; private var stamp = 0L
+    private val at = Quat()
+
+    /** Takes a copy of the picture when it is time for another look. Camera thread. */
+    fun offer(img: Image, tan: Float, takenAt: Long) {
+        if (failed || busy || rest < 0 || SystemClock.uptimeMillis() < nextAt) return
+        busy = true
+        val w = img.width; val h = img.height
+        copy(img, w, h)
+        if (!head.at(takenAt, at)) at.identity()
+        if (!handler.post { try { look(w, h, tan) } catch (t: Throwable) { fail(t) } finally { busy = false } }) busy = false
+    }
+
+    private fun fail(t: Throwable) { Log.w("ClearHands", t); failed = true; clear(); onFail() }
+    private fun clear() { palm = null; seen = false; sign = Sign.NONE; head.ignore(null) }
+
+    /** The camera stopped: nothing is held any more. */
+    fun rest() { handler.post { logic.update(Sign.NONE, 1000f); last = 0L; clear() } }
+
+    fun shutdown() { failed = true; handler.post { runCatching { marker?.close() }; marker = null }; thread.quitSafely() }
+
+    private fun copy(img: Image, w: Int, h: Int) {
+        if (bytes.size != w * h * 3) { bytes = ByteArray(w * h * 3); rgb = ByteBuffer.allocateDirect(w * h * 3) }
+        val turned = head.rotation == Surface.ROTATION_270
+        val (yp, up, vp) = img.planes
+        val yb = yp.buffer; val ub = up.buffer; val vb = vp.buffer
+        for (y in 0 until h) for (x in 0 until w) {
+            val l = yb.get(y * yp.rowStride + x * yp.pixelStride).toInt() and 255
+            val c = (y shr 1) * up.rowStride + (x shr 1) * up.pixelStride
+            val u = (ub.get(c).toInt() and 255) - 128; val v = (vb.get((y shr 1) * vp.rowStride + (x shr 1) * vp.pixelStride).toInt() and 255) - 128
+            val o = (if (turned) (h - 1 - y) * w + w - 1 - x else y * w + x) * 3
+            bytes[o] = (l + (359 * v shr 8)).coerceIn(0, 255).toByte()
+            bytes[o + 1] = (l - (88 * u + 183 * v shr 8)).coerceIn(0, 255).toByte()
+            bytes[o + 2] = (l + (454 * u shr 8)).coerceIn(0, 255).toByte()
+        }
+        photo?.let { p ->
+            val px = IntArray(w * h); android.graphics.Bitmap.createScaledBitmap(p, w, h, true).getPixels(px, 0, w, 0, 0, w, h)
+            for (i in px.indices) { bytes[i * 3] = (px[i] shr 16).toByte(); bytes[i * 3 + 1] = (px[i] shr 8).toByte(); bytes[i * 3 + 2] = px[i].toByte() }
+        }
+        rgb!!.apply { clear(); put(bytes); rewind() }
+    }
+
+    private fun look(w: Int, h: Int, tan: Float) {
+        if (failed) return
+        val t0 = SystemClock.uptimeMillis()
+        val m = marker ?: HandLandmarker.createFromOptions(context, HandLandmarker.HandLandmarkerOptions.builder()
+            .setBaseOptions(BaseOptions.builder().setModelAssetPath("models/hand_landmarker.task").setDelegate(Delegate.CPU).build())
+            .setRunningMode(RunningMode.VIDEO).setNumHands(1).setMinHandDetectionConfidence(0.5f).build()).also { marker = it }
+        stamp = maxOf(stamp + 1, t0)
+        val image = ByteBufferImageBuilder(rgb!!, w, h, MPImage.IMAGE_FORMAT_RGB).build()
+        val r = m.detectForVideo(image, stamp)
+        image.close()
+        val now = SystemClock.uptimeMillis()
+        costMs += (now - t0 - costMs) * 0.2f
+        val dt = if (last == 0L) 0f else (now - last).toFloat().coerceAtMost(600f); last = now
+        val points = r.landmarks().firstOrNull(); val world = r.worldLandmarks().firstOrNull()
+        val asp = h.toFloat() / w
+        val s: Sign
+        if (points == null || world == null) {
+            s = Sign.NONE
+            if (++misses > 2) { seen = false; head.ignore(null) }
+        } else {
+            misses = 0
+            val xy = FloatArray(42) { if (it % 2 == 0) points[it / 2].x() else points[it / 2].y() * asp }
+            val xyz = FloatArray(63) { world[it / 3].let { p -> when (it % 3) { 0 -> p.x(); 1 -> p.y(); else -> p.z() } } }
+            s = Signs.read(xy, xyz)
+            seen = true
+            // the hand moves by itself: the head tracking must not follow it
+            head.ignore(floatArrayOf(points.minOf { it.x() } - 0.05f, points.minOf { it.y() } - 0.05f, points.maxOf { it.x() } + 0.05f, points.maxOf { it.y() } + 0.05f))
+        }
+        sign = s
+        if (logic.update(s, dt)) onPress()
+        if (!logic.holding) palm = null
+        else if (s == Sign.PALM) {
+            val x = points!![9].x(); val y = points[9].y()
+            val d = at.rotate(Vec3((x - 0.5f) * 2 * tan, (0.5f - y) * 2 * tan * asp, -1f))
+            palm = Palm(atan2(d.x, -d.z), d.y / hypot(d.x, d.z).coerceAtLeast(0.05f))
+        }
+        // leaves at least as much time to everything else while there is no hand
+        nextAt = now + if (seen) 25 else maxOf(130L, now - t0) + rest
+        if (rest > 0) Log.i("ClearHands", "$s in ${now - t0} ms, palm ${palm?.a} ${palm?.y}")
+    }
+}

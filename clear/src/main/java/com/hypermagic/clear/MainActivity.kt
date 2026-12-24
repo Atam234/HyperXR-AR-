@@ -54,7 +54,7 @@ class MainActivity : Activity() {
         button("Play a video from this phone", false) {
             startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("video/*").addCategory(Intent.CATEGORY_OPENABLE), PICK)
         }
-        text("Press Start AR, then put the phone in the headset. Look at a button until the ring closes, or press Voice and speak.", 15f, DIM, 14)
+        text("Press Start AR, then put the phone in the headset with its back camera uncovered.\n\n👍 or 👌  press what you look at\n🖐  open palm: move the window, lower your hand to leave it there", 15f, DIM, 14)
 
         text("Headset", 18f, top = 28)
         val now = ViewerCatalog.byId(prefs.viewer) ?: ViewerCatalog.all.first()
@@ -99,7 +99,7 @@ class MainActivity : Activity() {
         if (need.isEmpty() || prefs.asked && checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) { startActivity(i); return }
         start = i
         AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert).setTitle("Camera and microphone")
-            .setMessage("The camera shows your room and follows your head. The microphone is used only after you press Voice or a mic button. Camera pictures never leave the phone.")
+            .setMessage("The camera shows your room and follows your head and hand signs. The microphone is used only after you press Voice or a mic button. Camera pictures never leave the phone.")
             .setPositiveButton("Continue") { _, _ -> prefs.asked = true; requestPermissions(need.toTypedArray(), ASK) }.show()
     }
 
@@ -128,7 +128,7 @@ class MainActivity : Activity() {
         const val PICK = 1; const val ASK = 2
         val ACCENT = Color.rgb(77, 208, 200); val CARD = Color.rgb(37, 48, 70); val DIM = Color.rgb(170, 182, 204)
         const val PRIVACY = "HyperMagic Clear has no account, no ads and no tracking, and its makers receive nothing.\n\n" +
-            "Camera: shows your room and follows your head. Pictures are used at once and never saved or sent.\n\n" +
+            "Camera: shows your room and follows your head and hand signs, on the phone itself. Pictures are used at once and never saved or sent.\n\n" +
             "Microphone: only after you press Voice, Type mic or Search mic. Your phone's speech service (usually Google) turns speech into text.\n\n" +
             "Websites: they open in Android's web view and follow their own privacy rules. Cookies stay on this phone; clear the app's data to delete them.\n\n" +
             "Videos: only the ones you pick."
