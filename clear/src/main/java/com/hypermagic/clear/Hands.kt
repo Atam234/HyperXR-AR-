@@ -12,7 +12,7 @@ import com.google.mediapipe.framework.image.MPImage
 import com.google.mediapipe.tasks.core.BaseOptions
 import com.google.mediapipe.tasks.core.Delegate
 import com.google.mediapipe.tasks.vision.core.RunningMode
-import com.google.mediapipe.tasks.vision.handlandmarker.HandLandmarker
+import com.google.mediapipe.tasks.vision.gesturerecognizer.GestureRecognizer
 import com.hyperxr.math.Quat
 import com.hyperxr.math.Vec3
 import java.nio.ByteBuffer
@@ -30,6 +30,8 @@ class Hands(private val context: Context, private val head: Head, private val on
     /** A hand is in the picture. */
     @Volatile var seen = false; private set
     @Volatile var sign = Sign.NONE; private set
+    /** An open hand on its way to take hold of the window, 0 to 1. */
+    @Volatile var grip = 0f; private set
     @Volatile var costMs = 0f; private set
 
     /** Test builds: rest (ms) between looks on the slow emulator; negative = no looks at all. */
@@ -41,9 +43,9 @@ class Hands(private val context: Context, private val head: Head, private val on
     /** Test builds: the 21 points of a hand (image x y, world x y z) instead of finding them; empty = no hand. */
     @Volatile var points: Pair<FloatArray, FloatArray>? = null
 
-    private val thread = HandlerThread("hands", 5).apply { start() }
+    private val thread = HandlerThread("hands", 2).apply { start() }
     private val handler = Handler(thread.looper)
-    private var marker: HandLandmarker? = null
+    private var marker: GestureRecognizer? = null
     @Volatile private var failed = false
     @Volatile private var busy = false
     @Volatile private var nextAt = 0L
@@ -62,7 +64,7 @@ class Hands(private val context: Context, private val head: Head, private val on
     }
 
     private fun fail(t: Throwable) { Log.w("ClearHands", t); failed = true; clear(); onFail() }
-    private fun clear() { palm = null; seen = false; sign = Sign.NONE; head.ignore(null) }
+    private fun clear() { palm = null; grip = 0f; seen = false; sign = Sign.NONE; head.ignore(null) }
 
     /** The camera stopped: nothing is held any more. */
     fun rest() { handler.post { logic.update(Sign.NONE, 1000f); last = 0L; clear() } }
@@ -94,43 +96,52 @@ class Hands(private val context: Context, private val head: Head, private val on
         if (failed) return
         val t0 = SystemClock.uptimeMillis()
         points?.let { return read(it.first.takeIf { p -> p.size == 42 }, it.second, w, h, tan, t0) }
-        val m = marker ?: HandLandmarker.createFromOptions(context, HandLandmarker.HandLandmarkerOptions.builder()
-            .setBaseOptions(BaseOptions.builder().setModelAssetPath("models/hand_landmarker.task").setDelegate(Delegate.CPU).build())
-            .setRunningMode(RunningMode.VIDEO).setNumHands(1).setMinHandDetectionConfidence(0.5f).build()).also { marker = it }
+        val m = marker ?: GestureRecognizer.createFromOptions(context, GestureRecognizer.GestureRecognizerOptions.builder()
+            .setBaseOptions(BaseOptions.builder().setModelAssetPath("models/hand_signs.task").setDelegate(Delegate.CPU).build())
+            .setRunningMode(RunningMode.VIDEO).setNumHands(1).setMinHandDetectionConfidence(0.4f).build()).also { marker = it }
         stamp = maxOf(stamp + 1, t0)
         val image = ByteBufferImageBuilder(rgb!!, w, h, MPImage.IMAGE_FORMAT_RGB).build()
-        val r = m.detectForVideo(image, stamp)
+        val r = m.recognizeForVideo(image, stamp)
         image.close()
         val p = r.landmarks().firstOrNull(); val q = r.worldLandmarks().firstOrNull()
         read(if (p == null || q == null) null else FloatArray(42) { if (it % 2 == 0) p[it / 2].x() else p[it / 2].y() },
-            if (q == null) FloatArray(0) else FloatArray(63) { q[it / 3].let { v -> when (it % 3) { 0 -> v.x(); 1 -> v.y(); else -> v.z() } } }, w, h, tan, t0)
+            if (q == null) FloatArray(0) else FloatArray(63) { q[it / 3].let { v -> when (it % 3) { 0 -> v.x(); 1 -> v.y(); else -> v.z() } } }, w, h, tan, t0,
+            r.gestures().firstOrNull()?.firstOrNull()?.takeIf { it.score() > 0.45f }?.categoryName(), r.handedness().firstOrNull()?.firstOrNull()?.categoryName())
     }
 
     /** [p]: the points in the picture, from 0 to 1; null = no hand. [world]: in metres. */
-    private fun read(p: FloatArray?, world: FloatArray, w: Int, h: Int, tan: Float, t0: Long) {
+    private fun read(p: FloatArray?, world: FloatArray, w: Int, h: Int, tan: Float, t0: Long, name: String? = null, side: String? = null) {
         val now = SystemClock.uptimeMillis()
         costMs += (now - t0 - costMs) * 0.2f
         val dt = if (last == 0L) 0f else (now - last).toFloat().coerceAtMost(600f); last = now
         val asp = h.toFloat() / w
-        val s: Sign
+        val s: Sign; var sure = false; var x = 0f; var y = 0f
         if (p == null) {
             s = Sign.NONE
             if (++misses > 2) { seen = false; head.ignore(null) }
         } else {
             misses = 0
-            s = Signs.read(FloatArray(42) { if (it % 2 == 0) p[it] else p[it] * asp }, world)
+            val xy = FloatArray(42) { if (it % 2 == 0) p[it] else p[it] * asp }
+            val shape = Signs.read(xy, world)
+            // Google's trained signs and the shape of the hand: either is enough, both together are sure
+            sure = name == "Thumb_Up" && shape == Sign.LIKE
+            s = when {
+                shape == Sign.LIKE || shape == Sign.OK -> shape
+                name == "Thumb_Up" -> Sign.LIKE
+                shape == Sign.PALM || name == "Open_Palm" -> if (side == null || Signs.inside(xy, side == "Right")) Sign.PALM else Sign.OTHER
+                else -> Sign.OTHER
+            }
+            val d = at.rotate(Vec3((p[18] - 0.5f) * 2 * tan, (0.5f - p[19]) * 2 * tan * asp, -1f))
+            x = atan2(d.x, -d.z); y = d.y / hypot(d.x, d.z).coerceAtLeast(0.05f)
             seen = true
             // the hand moves by itself: the head tracking must not follow it
             head.ignore((0..20).let { i -> floatArrayOf(i.minOf { p[it * 2] } - 0.05f, i.minOf { p[it * 2 + 1] } - 0.05f, i.maxOf { p[it * 2] } + 0.05f, i.maxOf { p[it * 2 + 1] } + 0.05f) })
         }
         sign = s
-        if (logic.update(s, dt)) onPress()
+        if (logic.update(s, dt, sure, x, y)) onPress()
+        grip = logic.grip
         if (!logic.holding) palm = null
-        else if (s == Sign.PALM && p != null) {
-            val x = p[18]; val y = p[19]
-            val d = at.rotate(Vec3((x - 0.5f) * 2 * tan, (0.5f - y) * 2 * tan * asp, -1f))
-            palm = Palm(atan2(d.x, -d.z), d.y / hypot(d.x, d.z).coerceAtLeast(0.05f))
-        }
+        else if (s == Sign.PALM) palm = Palm(x, y)
         // leaves at least as much time to everything else while there is no hand
         nextAt = now + if (seen) 25 else maxOf(130L, now - t0) + rest
         if (rest > 0) Log.i("ClearHands", "$s in ${now - t0} ms, palm ${palm?.a} ${palm?.y}")

@@ -12,6 +12,12 @@ enum class Sign { NONE, OTHER, LIKE, OK, PALM }
  * and [world] x,y,z triples in metres.
  */
 object Signs {
+    /** The inside of the hand faces the camera; [right]: it is a right hand. */
+    fun inside(image: FloatArray, right: Boolean): Boolean {
+        val c = (image[10] - image[0]) * (image[35] - image[1]) - (image[11] - image[1]) * (image[34] - image[0])
+        return if (right) c < 0f else c > 0f
+    }
+
     fun read(image: FloatArray, world: FloatArray): Sign {
         fun d(a: Int, b: Int): Float {
             val x = world[a * 3] - world[b * 3]; val y = world[a * 3 + 1] - world[b * 3 + 1]; val z = world[a * 3 + 2] - world[b * 3 + 2]
@@ -41,30 +47,38 @@ object Signs {
     }
 }
 
-/** Signs over time: a press happens once per 👍 or 👌, and an open palm holds the window until it is lowered. */
+/**
+ * Signs over time. A press happens once per 👍 or 👌. The window is only taken hold of on purpose:
+ * the inside of an open hand, held still for a second; then it stays with the hand until it is lowered.
+ */
 class SignLogic {
     var holding = false; private set
+    /** How far the open hand is on its way to take hold, 0 to 1. */
+    var grip = 0f; private set
     private var pressMs = -1f; private var awayMs = 1e6f; private var ready = true
-    private var palmMs = -1f; private var noPalmMs = 0f
+    private var palmMs = 0f; private var noPalmMs = 0f; private var px = 0f; private var py = 0f
 
-    /** One look at the hand, [dtMs] after the last one. True when something should be pressed. */
-    fun update(s: Sign, dtMs: Float): Boolean {
+    /** One look at the hand, [dtMs] after the last one. [sure]: no second look is needed. [x], [y]: where the hand is (radians). True when something should be pressed. */
+    fun update(s: Sign, dtMs: Float, sure: Boolean = false, x: Float = 0f, y: Float = 0f): Boolean {
         val press = s == Sign.LIKE || s == Sign.OK
         var fire = false
         if (press) {
             pressMs = if (pressMs < 0f) 0f else pressMs + dtMs; awayMs = 0f
-            // two looks agree: one alone may be a hand on its way to something else
-            if (ready && !holding && pressMs >= 80f) { fire = true; ready = false }
+            if (ready && (sure || pressMs > 0f)) { fire = true; ready = false }
         } else { pressMs = -1f; awayMs += dtMs; if (awayMs >= 350f) ready = true }
 
         if (s == Sign.PALM) {
-            palmMs = if (palmMs < 0f) 0f else palmMs + dtMs; noPalmMs = 0f
-            if (palmMs >= 350f) holding = true
+            val still = abs(x - px) < 0.07f && abs(y - py) < 0.07f
+            if (holding || palmMs > 0f) palmMs += dtMs else { palmMs = 1f; px = x; py = y }
+            if (!still) { px = x; py = y; if (!holding) palmMs = 1f }
+            noPalmMs = 0f
+            if (palmMs >= HOLD) holding = true
         } else {
             noPalmMs += dtMs
-            // a sign made on purpose lets go at once; a hand missed for a moment does not
-            if (press || noPalmMs >= 400f) { holding = false; palmMs = -1f }
+            if (press || noPalmMs >= 400f) { holding = false; palmMs = 0f }
         }
+        grip = if (holding) 1f else (palmMs / HOLD).coerceIn(0f, 1f)
         return fire
     }
+    private companion object { const val HOLD = 1000f }
 }

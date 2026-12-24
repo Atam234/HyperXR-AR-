@@ -108,10 +108,10 @@ class VisualGyro(
             var n = if (tracking && inliers >= 20) estimate(p, prevFeatures, prevCount, pyr, lastM, m, R1_SMALL, tracked) else 0
             if (n < MIN_MATCHES) { tracked.clear(); n = estimate(p, prevFeatures, prevCount, pyr, lastM, m, R1, tracked) }
             var whole = false
-            if (robust && n < MIN_MATCHES) {
+            if (robust && n < MIN_MATCHES && ignore == null) {
                 // too fast or too blurred for the small patches: where did the whole picture go?
                 val c = pyr.coarse.shiftFrom(p.coarse)
-                if (c.score > COARSE_OK) {
+                if (c.score > COARSE_OK && c.score > c.still + 0.1f) {
                     val g = Quat.fromTo(bearing(cx, cy, Vec3()), bearing(cx + c.dx * 4, cy + c.dy * 4, Vec3()))
                     tracked.clear(); n = estimate(p, prevFeatures, prevCount, pyr, g, m, R1, tracked)
                     if (n < MIN_MATCHES) { tracked.clear(); m.set(g); whole = true }
@@ -204,7 +204,7 @@ class VisualGyro(
         val out = ArrayList<Float>(GRID_X * GRID_Y * 2)
         val cw = img.w / GRID_X; val ch = img.h / GRID_Y
         occupied.fill(false)
-        val skip = ignore?.takeIf { (it[2] - it[0]) * (it[3] - it[1]) < 0.6f }
+        val skip = ignore
         var k = 0
         while (k + 1 < kept.size) {
             val x = kept[k]; val y = kept[k + 1]; k += 2
@@ -371,7 +371,13 @@ class VisualGyro(
             a += b1; b += bearing(m[0], m[1], Vec3()); px += m[0]; px += m[1]
         }
         if (a.size < MIN_MATCHES) return 0
-        val n = ransac(a, b, out)
+        var n = ransac(a, b, out)
+        if (robust && n >= MIN_MATCHES && 2f * acos(abs(out.w).coerceAtMost(1f)) > INLIER_RAD * STILL_FROM) {
+            // a near hand can hold most of the points; if enough others stood still, it is the hand that moves
+            val cosS = kotlin.math.cos(INLIER_RAD * STILL_WITHIN)
+            val still = a.indices.count { a[it].dot(b[it]) > cosS }
+            if (still >= maxOf(5, n / 4)) { out.identity(); n = maxOf(still, MIN_MATCHES) }
+        }
         if (inlierPx != null && n >= MIN_MATCHES) {
             val cosT = kotlin.math.cos(INLIER_RAD)
             for (k in a.indices) if (out.rotate(a[k]).dot(b[k]) > cosT) { inlierPx += px[k * 2]; inlierPx += px[k * 2 + 1] }
@@ -511,7 +517,8 @@ class VisualGyro(
 
     /** A picture 40 wide, to find how far the whole view moved: normalised correlation over all shifts. */
     class Coarse(img: GrayImage) {
-        class Shift(val dx: Float, val dy: Float, val score: Float)
+        /** [still]: the score of not having moved at all. */
+        class Shift(val dx: Float, val dy: Float, val score: Float, val still: Float)
         private val w = img.w; private val h = img.h
         private val px = IntArray(w * h) { img.px[it].toInt() and 0xff }
 
@@ -527,7 +534,7 @@ class VisualGyro(
             fun peak(l: Float, r: Float): Float { val d = l - 2 * best + r; return if (d >= 0f) 0f else ((l - r) / (2 * d)).coerceIn(-0.5f, 0.5f) }
             val fx = if (abs(bx) < rx) peak(s[by + ry][bx + rx - 1], s[by + ry][bx + rx + 1]) else 0f
             val fy = if (abs(by) < ry) peak(s[by + ry - 1][bx + rx], s[by + ry + 1][bx + rx]) else 0f
-            return Shift(bx + fx, by + fy, best)
+            return Shift(bx + fx, by + fy, best, s[ry][rx])
         }
 
         private fun ncc(a: Coarse, dx: Int, dy: Int): Float {
@@ -546,6 +553,8 @@ class VisualGyro(
     }
 
     companion object {
+        const val STILL_FROM = 0.5f
+        const val STILL_WITHIN = 0.25f
         const val COARSE_OK = 0.7f
         const val COARSE_KNOWN = 0.6f
         const val SEARCH = 6

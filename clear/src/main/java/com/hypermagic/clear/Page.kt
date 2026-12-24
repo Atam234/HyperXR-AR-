@@ -146,12 +146,6 @@ class Page(private val a: Activity, private val say: (String) -> Unit, private v
         val v = web ?: return done(null)
         v.evaluateJavascript("(function(){$FIND;return hxFind($q);})()") { r -> done(runCatching { JSONObject(r) }.getOrNull()) }
     }
-    /** Whether something at (u, v) reacts to a tap, so that merely reading does not press anything. */
-    fun reacts(u: Float, v: Float, done: (Boolean) -> Unit) {
-        val x = web ?: return done(false)
-        x.evaluateJavascript("(function(){var e=document.elementFromPoint($u*innerWidth,$v*innerHeight);while(e&&e.shadowRoot){var i=e.shadowRoot.elementFromPoint($u*innerWidth,$v*innerHeight);if(!i||i===e)break;e=i;}" +
-            "if(!e||e.tagName==='VIDEO')return false;return !!e.closest('a[href],button,input,textarea,select,summary,label,[role=button],[role=link],[role=tab],[role=menuitem],[role=option],[role=checkbox],[role=switch],[onclick],[contenteditable=true]')||getComputedStyle(e).cursor==='pointer';})()") { done(it == "true") }
-    }
     private val FIND by lazy { a.assets.open("find.js").bufferedReader().use { it.readText() } }
     private fun js(s: String) { web?.evaluateJavascript(s, null) }
 

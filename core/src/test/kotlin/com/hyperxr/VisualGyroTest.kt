@@ -17,9 +17,13 @@ import kotlin.math.floor
 class VisualGyroTest {
     private val w = 160; private val h = 120; private val f = 130f
 
+    /** A plain room: most of the wall is one colour. */
+    private var plain = false
+
     private fun tile(lat: Int, lon: Int): Int {
         var x = lat * 73856093 xor lon * 19349663
         x = x xor (x ushr 13); x *= 0x5bd1e995; x = x xor (x ushr 15)
+        if (plain && x and 3 != 0) return 150
         return 40 + ((x ushr 8) and 0xff) * 170 / 255
     }
 
@@ -129,6 +133,40 @@ class VisualGyroTest {
         val g = VisualGyro(f, f, w / 2f, h / 2f, robust = true)
         repeat(20) { g.process(render(yawPitch(0f, 0f), (20 + it * 6) to 60), it * 33_333_333L) }
         assertTrue(VisualGyro.angleDeg(g.orientation, Quat()) < 0.5f)
+    }
+
+    /** A close hand and arm: [r] wide, at (hx, hy), with its own texture that moves along with it, over the picture. */
+    private fun withHand(img: GrayImage, hx: Int, hy: Int, r: Int): GrayImage {
+        for (y in 0 until h) for (x in 0 until w) {
+            val dx = x - hx; val dy = y - hy
+            if (dx * dx + dy * dy < r * r || (dy > 0 && kotlin.math.abs(dx) < r * 0.6f)) img.px[y * w + x] = (90 + ((dx + 200) / 7 * 37 + (dy + 200) / 9 * 53) % 100).toByte()
+        }
+        return img
+    }
+
+    /** The head rests; a hand comes up, waits, waves about and leaves. [box]: from which frame the hand is known. */
+    private fun handVisit(r: Int, known: Int?, turn: Float = 0f): Float {
+        val g = VisualGyro(f, f, w / 2f, h / 2f, robust = true)
+        var worst = 0f
+        for (i in 0..59) {
+            val hy = if (i < 10) 200 else if (i < 22) 200 - (i - 10) * 11 else if (i < 48) 70 else 70 + (i - 48) * 14
+            val hx = if (i in 28..47) 80 + ((i - 28) * 3) - (if (i > 38) (i - 38) * 6 else 0) else 80
+            g.ignore = if (known != null && i >= known && i < 56) floatArrayOf((hx - r) / 160f, (hy - r) / 120f, (hx + r) / 160f, 1f) else null
+            val o = yawPitch(turn * i, 0f)
+            g.process(withHand(render(o), hx, hy, r), i * 50_000_000L)
+            worst = maxOf(worst, VisualGyro.angleDeg(g.orientation, expected(yawPitch(0f, 0f), o)))
+        }
+        return worst
+    }
+
+    @Test fun aCloseHandDoesNotCarryTheRoomAway() {
+        val got = listOf(25, 38, 50).flatMap { r -> listOf(null, 18).map { k -> Triple(r, k, handVisit(r, k)) } } + Triple(38, 18, handVisit(38, 18, 0.5f))
+        plain = true
+        val bare = listOf(25, 38).flatMap { r -> listOf(null, 18).map { k -> Triple(r, k, handVisit(r, k)) } }
+        println("plain room: $bare")
+        for ((r, k, e) in bare) assertTrue("plain room, size $r known $k: $e deg", e < 2f)
+        println("hand (size, known from, worst degrees): $got")
+        for ((r, k, e) in got) assertTrue("size $r known $k: $e deg", e < 1.5f)
     }
 
     @Test fun gravityLevelsTheView() {

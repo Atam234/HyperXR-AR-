@@ -25,8 +25,8 @@ android {
         applicationId = "com.hypermagic.clear"
         minSdk = 26
         targetSdk = 36
-        versionCode = 3
-        versionName = "1.2.0"
+        versionCode = 4
+        versionName = "1.3.0"
     }
 
     signingConfigs {
@@ -83,14 +83,6 @@ androidComponents.onVariants { v ->
     v.instrumentation.transformClassesWith(NoReports::class.java, InstrumentationScope.ALL) {}
     v.instrumentation.setAsmFramesComputationMode(FramesComputationMode.COPY_FRAMES)
 }
-
-// only the hand model of the full app's models
-val handModel by tasks.registering(Sync::class) {
-    from(rootProject.file("app/src/main/assets/models")) { include("hand_landmarker.task") }
-    into(layout.buildDirectory.dir("handModel/models"))
-}
-android.sourceSets["main"].assets.srcDir(layout.buildDirectory.dir("handModel"))
-tasks.matching { (it.name.startsWith("merge") && it.name.endsWith("Assets")) || it.name.contains("lint", true) }.configureEach { dependsOn(handModel) }
 
 kotlin { compilerOptions { jvmTarget.set(JvmTarget.JVM_17) } }
 

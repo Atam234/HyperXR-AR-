@@ -119,7 +119,7 @@ class Head(context: Context, forceCamera: Boolean = false) : SensorEventListener
         if (have) {
             val h = worldFix.mul(now, Quat()).mul(fix, Quat()).normalize()
             // a jump is a disturbed compass, not a head
-            if (!ok && haveLast && lastSensor.angleTo(h) < 0.4f) v.orientation.set(before.mul(lastSensor.conjugate(Quat()).mul(h, Quat()), Quat())).normalize()
+            if (!ok && v.ignore == null && haveLast && lastSensor.angleTo(h) < 0.4f) v.orientation.set(before.mul(lastSensor.conjugate(Quat()).mul(h, Quat()), Quat())).normalize()
             lastSensor.set(h); haveLast = true
         }
         if (haveUp) headUp().let { if (it.length() in 9.3f..10.3f) v.applyGravity(it, 0.02f) }

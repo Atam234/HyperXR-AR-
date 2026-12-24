@@ -20,15 +20,19 @@ class ClearTest {
         assertTrue(a.contains(0.6f, 0f)); assertFalse(a.contains(0.8f, 0f)); assertFalse(a.contains(0f, 0.6f))
     }
 
-    @Test fun lookingClicksOnceUntilTheLookLeaves() {
-        val d = Dwell(900f); var clicks = 0
-        repeat(200) { if (d.update("a", 0f, 0f, 1f, 16f)) clicks++ }
-        assertEquals(1, clicks)
-        d.update(null, 0f, 0f, 1f, 16f)
-        repeat(100) { if (d.update("a", 0f, 0f, 1f, 16f)) clicks++ }
-        assertEquals(2, clicks)
-        // a look that keeps moving never clicks
-        val m = Dwell(900f); repeat(200) { assertFalse(m.update("p", it * 0.01f, 0f, 0.022f, 16f)) }
+    @Test fun aSignPressesWhatWasLookedAtBeforeTheHandCameUp() {
+        val m = Aim()
+        repeat(15) { m.update("youtube", 0f, 0f, 0f, false, 16f) }; assertEquals("youtube", m.key)
+        // the hand comes up and the look slips to the next button for a moment
+        repeat(20) { m.update("google", 0.1f, 0f, 0f, true, 16f) }; assertEquals("youtube", m.key)
+        repeat(60) { m.update(null, 0.3f, 0f, 0f, true, 16f) }; assertEquals("youtube", m.key)
+        // looking at another button on purpose, with the hand still up
+        repeat(45) { m.update("google", 0.1f, 0f, 0f, true, 16f) }; assertEquals("google", m.key)
+        repeat(120) { m.update(null, 0.3f, 0f, 0f, false, 16f) }; assertEquals(null, m.key)
+        // on a page the exact point counts
+        repeat(15) { m.update("page", 0.2f, 0.1f, 0.03f, false, 16f) }
+        repeat(20) { m.update("page", 0.26f, 0.02f, 0.03f, true, 16f) }
+        assertEquals(0.2f, m.a, 1e-4f); assertEquals(0.1f, m.y, 1e-4f)
     }
 
     @Test fun theWindowIsPutDownWhenTheHeadsetIsOn() {
@@ -103,11 +107,27 @@ class ClearTest {
         see(Sign.OTHER, 5); see(Sign.OK, 3); assertEquals(2, n)
     }
 
-    @Test fun thePalmHoldsUntilLowered() {
+    @Test fun aSureSignPressesAtOnce() {
+        val l = SignLogic(); assertTrue(l.update(Sign.LIKE, 0f, true)); assertFalse(l.update(Sign.LIKE, 200f, true))
+    }
+
+    @Test fun onlyAnOpenHandHeldStillTakesTheWindow() {
         val l = SignLogic()
-        repeat(2) { l.update(Sign.PALM, 100f) }; assertFalse(l.holding)
+        repeat(8) { l.update(Sign.PALM, 100f) }; assertFalse(l.holding)
         repeat(4) { l.update(Sign.PALM, 100f) }; assertTrue(l.holding)
+        repeat(10) { l.update(Sign.PALM, 100f, false, it * 0.2f, 0f) }; assertTrue(l.holding)   // now it may move
         repeat(2) { l.update(Sign.NONE, 100f) }; assertTrue(l.holding)
         repeat(3) { l.update(Sign.NONE, 100f) }; assertFalse(l.holding)
+        // a hand that passes by, or waves, takes nothing
+        repeat(40) { l.update(Sign.PALM, 100f, false, it * 0.1f, 0f) }; assertFalse(l.holding)
+        // opening the hand on the way to a thumb up presses and does not move
+        val k = SignLogic(); repeat(5) { k.update(Sign.PALM, 100f) }
+        k.update(Sign.LIKE, 100f); assertTrue(k.update(Sign.LIKE, 100f)); assertFalse(k.holding); assertEquals(0f, k.grip, 0f)
+    }
+
+    @Test fun theBackOfTheHandIsKnown() {
+        val back = photos.first { it.first == "left_hands" && Signs.read(it.second, it.third) == Sign.PALM }.second
+        assertFalse(Signs.inside(back, false))                                              // the back of a left hand
+        assertTrue(Signs.inside(photos.first { it.first == "thumb_up" }.second, true))      // a right thumb up, fingers showing
     }
 }

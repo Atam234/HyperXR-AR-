@@ -18,7 +18,6 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
-import android.widget.Switch
 import android.widget.TextView
 import com.hyperxr.viewers.ViewerCatalog
 
@@ -26,10 +25,6 @@ import com.hyperxr.viewers.ViewerCatalog
 class MainActivity : Activity() {
     private lateinit var prefs: Prefs
     private var start: Intent? = null
-    private lateinit var auto: Switch
-
-    /** It can also be switched inside the AR view. */
-    override fun onResume() { super.onResume(); auto.isChecked = prefs.lookToClick }
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
@@ -54,7 +49,7 @@ class MainActivity : Activity() {
         button("Play a video from this phone", false) {
             startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("video/*").addCategory(Intent.CATEGORY_OPENABLE), PICK)
         }
-        text("Press Start AR, then put the phone in the headset with its back camera uncovered.\n\n👍 or 👌  press what you look at\n🖐  open palm: move the window, lower your hand to leave it there", 15f, DIM, 14)
+        text("Press Start AR, then put the phone in the headset with its back camera uncovered.\n\nLook at a button, then show 👍 to press it.\n\nTo move the window, show the inside of your open hand 🖐 and hold it still for a second. Move your hand, then lower it: the window stays there.", 15f, DIM, 14)
 
         text("Headset", 18f, top = 28)
         val now = ViewerCatalog.byId(prefs.viewer) ?: ViewerCatalog.all.first()
@@ -76,11 +71,6 @@ class MainActivity : Activity() {
                 override fun onStopTrackingTouch(s: SeekBar) {}
             })
         }, LinearLayout.LayoutParams(-1, dp(44)))
-        auto = Switch(this).apply {
-            text = "Auto press: look at a button to press it"; textSize = 15f; setTextColor(Color.WHITE); isChecked = prefs.lookToClick
-            setOnCheckedChangeListener { _, on -> prefs.lookToClick = on }
-        }
-        col.addView(auto, LinearLayout.LayoutParams(-1, dp(56)))
         button("Privacy", false, 16) { AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert).setTitle("Privacy").setMessage(PRIVACY).setPositiveButton("Close", null).show() }
         text("Free software, GPL-3.0: github.com/Atam234/HyperXR-AR-", 13f, DIM, 16)
 

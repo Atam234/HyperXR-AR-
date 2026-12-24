@@ -3,6 +3,7 @@ package com.hypermagic.clear
 import android.app.Activity
 import android.content.Intent
 import android.graphics.SurfaceTexture
+import android.media.AudioManager
 import android.net.Uri
 import android.opengl.GLSurfaceView
 import android.os.Build
@@ -63,19 +64,19 @@ class ArActivity : Activity() {
     @Volatile private var theater = false
     @Volatile private var size = 1f
     @Volatile private var view = 0
-    @Volatile private var look = true
     @Volatile private var aspect = 4f / 3f
     @Volatile private var pressed = false
+    @Volatile private var signed = false
     @Volatile private var lastUsed = 0L
     private var note = ""; private var cameraTexture: SurfaceTexture? = null
     private var resumed = false
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
-        prefs = Prefs(this); size = prefs.size; view = if (checkSelfPermission(android.Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED) 0 else 2; look = prefs.lookToClick || view == 2   // without the camera no hand is seen
+        prefs = Prefs(this); size = prefs.size; view = if (checkSelfPermission(android.Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED) 0 else 2
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         if (Build.VERSION.SDK_INT >= 28) window.attributes = window.attributes.apply { layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES }
-        head = Head(this, debuggable && intent.getBooleanExtra("cam", false)); hands = Hands(this, head, { pressed = true; signAt = SystemClock.uptimeMillis() }) { ui.post { if (!look) autoPress(true); say("Hand signs do not work on this phone. Auto press is on") } }; eye = Eye(this, head, hands); voice = Voice(this)
+        head = Head(this, debuggable && intent.getBooleanExtra("cam", false)); hands = Hands(this, head, { signed = true }) { ui.post { say("Hand signs do not work on this phone. Use the headset's button or touch the screen") } }; eye = Eye(this, head, hands); voice = Voice(this)
         page = Page(this, ::say) { on -> theater = on; bar() }
         movie = Movie(this, { aspect = movie.aspect; bar() }, ::say)
         scene.items += listOf(home, dock, keys)
@@ -172,9 +173,7 @@ class ArActivity : Activity() {
 
     // ------------------------------------------------------------------ drawing (GL thread)
     private val dir = Vec3(); private val then = Quat(); private val back = Quat(); private var thenStamp = 0L; private var haveThen = false
-    private val buttonLook = Dwell(900f); private val settle = Dwell(350f); private val pageLook = Dwell(900f)
-    private class Armed(val a: Float, val y: Float)
-    @Volatile private var armed: Armed? = null
+    private val aim = Aim(); private var aimMode: Mode? = null
     private var lastA = 0f; private var lastY = 0f; private var movedAt = 0L
     private var lastNs = 0L; private var slowSum = 0f; private var slowN = 0; private var slowRuns = 0; private var warm = 0
     private var dockAlpha = 1f; private var cursor = 1f
@@ -183,7 +182,7 @@ class ArActivity : Activity() {
     // where the window was put, away from straight ahead
     @Volatile private var placeA = 0f; @Volatile private var placeY = 0f
     private var held = false; private var gripA = 0f; private var gripY = 0f
-    @Volatile private var signAt = 0L; @Volatile private var returned = 0L
+    private var signAt = 0L; @Volatile private var returned = 0L
 
     /** While an open palm is up, the window goes where the hand goes; lowered, it stays there. */
     private fun carry(dt: Float) {
@@ -198,7 +197,7 @@ class ArActivity : Activity() {
     private fun turn(a: Float) = atan2(sin(a), cos(a))
     private fun centre() { placeA = 0f; placeY = 0f; head.recenter() }
 
-    @Volatile private var placing = Placing(); private var guardA = 0f; private var guardY = 0f; private var guardMode: Mode? = null; private var guarded = true
+    @Volatile private var placing = Placing();
 
     private fun frame(r: Renderer) {
         val t = System.nanoTime(); val dt = if (lastNs == 0L) 0.016f else ((t - lastNs) / 1e9f).coerceIn(0.001f, 0.2f); lastNs = t
@@ -218,7 +217,7 @@ class ArActivity : Activity() {
         var w = windowWidth(showCamera, big, m == Mode.HOME, size, r.camTanX * scene.zoom, r.camTanY * scene.zoom * 2 * asp); var h = w / asp
         val tallest = 1.05f * size; if (h > tallest) { w *= tallest / h; h = tallest }
         carry(dt)
-        scene.solid += ((if (hands.seen && showCamera) 0.55f else 1f) - scene.solid) * (dt * 6f).coerceAtMost(1f)
+        scene.solid += ((if (hands.seen && showCamera) 0.7f else 1f) - scene.solid) * (dt * 6f).coerceAtMost(1f)
         val mid = if (big) 0.06f else 0.12f
         fun put(a: Area, width: Float, top: Float, bottom: Float) { a.yaw = placeA; a.width = width * z; a.top = top * z + placeY; a.bottom = bottom * z + placeY }
         put(scene.area, w, mid + h / 2, mid - h / 2); put(home.area, w, mid + h / 2, mid - h / 2)
@@ -242,38 +241,39 @@ class ArActivity : Activity() {
             val roll = atan2(2 * (q.x * q.y + q.w * q.z), 1 - 2 * (q.x * q.x + q.z * q.z))
             placing.update(yaw, atan2(y, 1f), roll, dt * 1000); lastUsed = now
         }
-        // what happens to be in the middle when a screen opens is not pressed: the look has to move first
-        if (guardMode != m || !placing.done) { guardMode = m; guardA = a; guardY = y; guarded = true }
-        if (guarded && abs(a - guardA) + abs(y - guardY) > 0.06f * z) guarded = false
         if (abs(a - lastA) + abs(y - lastY) > 0.03f * z) { lastA = a; lastY = y; movedAt = now }
 
         val item = scene.items.firstOrNull { it.on && it.area.contains(a, y) && it.alpha > 0.15f }
         val button = item?.sheet?.hit(item.area.u(a), item.area.v(y))
         val onWindow = m == Mode.PAGE && item == null && scene.area.contains(a, y)
-        scene.markOn = button != null || held
+        // the button, or the point, that a hand sign presses
+        val hand = hands.seen
+        val inMovie = m == Mode.MOVIE && item == null && scene.area.contains(a, y)
+        if (aimMode != m) { aimMode = m; aim.clear() }
+        aim.update(button?.id ?: if (onWindow) PAGE else if (inMovie) "play" else null, a, y, if (onWindow) 0.03f * z else 0f, hand, dt * 1000)
+        val sign = signed; signed = false
+        val shown = if (hand || now - signAt < 350) aim.key ?: button?.id else button?.id
+        scene.markOn = held
         if (held) scene.area.let { scene.mark.yaw = it.yaw; scene.mark.width = it.width; scene.mark.top = it.top; scene.mark.bottom = it.bottom }
-        else if (button != null && item != null) {
-            val g = item.area; val s = item.sheet; val b = button.box; val th = g.top - g.bottom
-            scene.mark.yaw = g.yaw + (b.centerX() / s.w - 0.5f) * g.width; scene.mark.width = b.width() / s.w * g.width
-            scene.mark.top = g.top - b.top / s.h * th; scene.mark.bottom = g.top - b.bottom / s.h * th
+        else if (shown != null) for (i in scene.items) if (i.on) i.sheet.buttons.firstOrNull { it.id == shown }?.let { b ->
+            val g = i.area; val s = i.sheet; val th = g.top - g.bottom
+            scene.markOn = true
+            scene.mark.yaw = g.yaw + (b.box.centerX() / s.w - 0.5f) * g.width; scene.mark.width = b.box.width() / s.w * g.width
+            scene.mark.top = g.top - b.box.top / s.h * th; scene.mark.bottom = g.top - b.box.bottom / s.h * th
         }
-        val click = pressed; pressed = false
-        var turn = 0f
-        if (click) {
-            lastUsed = now; buttonLook.clear(); pageLook.clear(); settle.clear(); armed = null
-            if (button != null) act(button.id) else if (onWindow) tapPage(a, y) else if (m == Mode.MOVIE && scene.area.contains(a, y)) act("play")
-        } else if (!guarded && !held) {
-            // with auto press off, looking still works on its own switch, to turn it on again
-            if (buttonLook.update(button?.id?.takeIf { look || it == "auto" }, a, y, 1f, dt * 1000)) { lastUsed = now; act(button!!.id) }
-            turn = buttonLook.progress
-            val reach = 0.022f * z
-            if (settle.update(if (look && onWindow && !theater) "page" else null, a, y, reach, dt * 1000)) probe(a, y)
-            armed?.let { if (!onWindow || abs(it.a - a) > reach * 1.6f || abs(it.y - y) > reach * 1.6f) armed = null }
-            if (pageLook.update(armed, a, y, reach * 1.6f, dt * 1000)) { armed = null; tapPage(a, y) }
-            turn = max(turn, pageLook.progress)
+        if (pressed || sign) {
+            // the headset's button presses at once what is looked at; a sign, what was looked at when the hand came up
+            val key = if (sign) aim.key ?: button?.id else button?.id ?: if (onWindow) PAGE else if (inMovie) "play" else null
+            pressed = false; lastUsed = now; signAt = now
+            if (key != null) {
+                click()
+                if (key == PAGE) { if (sign) tapPage(aim.a, aim.y) else tapPage(a, y) } else act(key)
+            }
         }
-        if (now - signAt < 350) turn = 1f   // the sign was seen
-        scene.cursorA = a; scene.cursorY = y; scene.progress = turn
+        val point = hand && aim.key == PAGE && !held
+        scene.cursorA = if (point) aim.a else a; scene.cursorY = if (point) aim.y else y
+        val turn = if (now - signAt < 350) 1f else if (held) 0f else hands.grip
+        scene.progress = turn
         val busy = button != null || now - movedAt < 2500 || turn > 0f
         cursor += ((if (busy && !(big && item == null)) 1f else 0f) - cursor) * (dt * 6f).coerceAtMost(1f); scene.cursor = cursor
 
@@ -304,7 +304,9 @@ class ArActivity : Activity() {
         lastUsed = SystemClock.uptimeMillis()
         ui.post { page.tap(u, v); ui.postDelayed({ checkField() }, 700) }
     }
-    private fun probe(a: Float, y: Float) { val u = scene.area.u(a); val v = scene.area.v(y); ui.post { page.reacts(u, v) { if (it) armed = Armed(a, y) } } }
+    /** A short sound: the press was understood. */
+    private fun click() { ui.post { sound.playSoundEffect(AudioManager.FX_KEYPRESS_STANDARD, 0.7f) } }
+    private val sound by lazy { getSystemService(AudioManager::class.java) }
     private fun act(id: String) { ui.post { press(id) } }
 
     // ------------------------------------------------------------------ buttons (UI thread)
@@ -321,7 +323,6 @@ class ArActivity : Activity() {
                 "down" -> page.scroll(true)
                 "voice" -> listen()
                 "mic" -> dictate()
-                "auto" -> autoPress(!look)
                 "keys" -> { typing = true; drawKeys() }
                 "hide" -> { typing = false }
                 "space" -> page.type(" ")
@@ -357,17 +358,16 @@ class ArActivity : Activity() {
 
     private fun drawHome() {
         val cells = TILES.map { it.id to it.name } + prefs.videos.take(3).mapIndexed { i, v -> "video:$i" to v.second }
-        home.sheet.draw(Sheet.grid(cells, 3, 40f, 140f, 984f, 545f), "HyperMagic Clear", if (look) "Look at a button until the ring closes" else "Look at a button, then 👍 or 👌. Open palm moves the window", big = true)
+        home.sheet.draw(Sheet.grid(cells, 3, 40f, 140f, 984f, 545f), "HyperMagic Clear", "Look at a button, then show 👍. Hold 🖐 still to move the window", big = true)
     }
 
     private fun bar() {
         if (typing) drawKeys()
         val v = "view" to listOf("Camera on", "Camera dim", "Camera off")[view]
-        val auto = "auto" to if (look) "Auto press on" else "Auto press off"
         val cells = when (mode) {
-            Mode.HOME -> listOf("voice" to "Voice", "mic" to "Search mic", auto, v, "center" to "Center", "smaller" to "Smaller", "bigger" to "Bigger")
-            Mode.PAGE -> listOf("home" to "Home", "back" to "Back", "up" to "Up", "down" to "Down", "mic" to "Type mic", "keys" to "Keyboard", "voice" to "Voice", auto, v, "center" to "Center", "smaller" to "Smaller", "bigger" to "Bigger")
-            Mode.MOVIE -> listOf("home" to "Home", "less" to "− 10 s", "play" to if (movie.playing) "Pause" else "Play", "more" to "+ 10 s", "voice" to "Voice", auto, v, "center" to "Center", "smaller" to "Smaller", "bigger" to "Bigger")
+            Mode.HOME -> listOf("voice" to "Voice", "mic" to "Search mic", v, "center" to "Center", "smaller" to "Smaller", "bigger" to "Bigger")
+            Mode.PAGE -> listOf("home" to "Home", "back" to "Back", "up" to "Up", "down" to "Down", "mic" to "Type mic", "keys" to "Keyboard", "voice" to "Voice", v, "center" to "Center", "smaller" to "Smaller", "bigger" to "Bigger")
+            Mode.MOVIE -> listOf("home" to "Home", "less" to "− 10 s", "play" to if (movie.playing) "Pause" else "Play", "more" to "+ 10 s", "voice" to "Voice", v, "center" to "Center", "smaller" to "Smaller", "bigger" to "Bigger")
         }
         dock.sheet.draw(Sheet.grid(cells, if (mode == Mode.MOVIE) 5 else 4, 24f, 60f, 1000f, 324f), note = note, strong = lit())
     }
@@ -375,18 +375,13 @@ class ArActivity : Activity() {
     private fun drawKeys() {
         val rows = listOf("1234567890", "qwertyuiop", "asdfghjkl@", "zxcvbnm.-_").flatMap { r -> r.map { "key:$it" to it.toString() } }
         keys.sheet.draw(Sheet.grid(rows, 10, 20f, 58f, 1004f, 354f, gap = 8f) +
-            Sheet.grid(listOf("mic" to "Type mic", "auto" to if (look) "Auto press on" else "Auto press off", "clear" to "Clear", "hide" to "Hide"), 4, 20f, 366f, 1004f, 436f, gap = 8f) +
+            Sheet.grid(listOf("mic" to "Type mic", "clear" to "Clear", "hide" to "Hide"), 3, 20f, 366f, 1004f, 436f, gap = 8f) +
             Sheet.grid(listOf("space" to "Space", "del" to "Delete", "enter" to "Enter"), 3, 20f, 444f, 1004f, 514f, gap = 8f),
-            note = note.ifEmpty { "Press Type mic and speak, or look at a letter and press" }, strong = lit() + "enter")
+            note = note.ifEmpty { "Press Type mic and speak, or look at a letter and show 👍" }, strong = lit() + "enter")
     }
 
-    /** The microphones, and the switch while it is on. */
-    private fun lit() = setOf("voice", "mic") + if (look) setOf("auto") else emptySet()
-
-    private fun autoPress(on: Boolean) {
-        look = on; prefs.lookToClick = on; drawHome()
-        say(if (on) "Auto press is on" else "Auto press is off. Press with 👍 or 👌")
-    }
+    /** The microphones. */
+    private fun lit() = setOf("voice", "mic")
 
     // ------------------------------------------------------------------ the headset's button, controllers, keyboards
     override fun dispatchTouchEvent(e: MotionEvent): Boolean { if (e.actionMasked == MotionEvent.ACTION_DOWN) pressed = true; return true }
@@ -462,9 +457,6 @@ class ArActivity : Activity() {
 
     fun command(text: String) {
         say("“$text”")
-        Regex("auto ?(press|pindot|click)", RegexOption.IGNORE_CASE).find(text)?.let {
-            return autoPress(!Regex("\\b(off|patayin|isara|alisin|stop)\\b", RegexOption.IGNORE_CASE).containsMatchIn(text))
-        }
         val steps = PageCommands.parse(text, snapshot(), if (mode == Mode.PAGE) page.url else "")
         if (steps == null) say("Try: “Open YouTube”, “Search for SpongeBob”, “Click the first video”") else steps(steps, 0, ++run, false)
     }
@@ -543,6 +535,7 @@ class ArActivity : Activity() {
     private class Tile(val id: String, val name: String, val url: String)
     private companion object {
         const val TAG = "Clear"
+        const val PAGE = "page point"
         /** The phone's camera sees less than the headset shows; everything is magnified alike to fill it. */
         const val ZOOM = 1.35f
         val EDIT = setOf(KeyEvent.KEYCODE_DEL, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_SPACE, KeyEvent.KEYCODE_TAB, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN)

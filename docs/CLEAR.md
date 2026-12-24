@@ -7,10 +7,12 @@ made for phones with about 4 GB of memory, including phones without a real gyros
 - One drawing pass at the full resolution of the screen; the lens correction is in the vertex shader.
 - The resolution never drops. If the phone cannot keep up, sharpening goes first, then extra samples.
 - Without a real gyroscope the head is followed with the camera picture (`Head.kt`).
-- 👍 or 👌 in front of the camera presses what you look at (`Signs.kt`, `Hands.kt`, MediaPipe hand landmarks on the phone).
-- An open palm moves the window; it stays where the hand leaves it. After a quick turn, or after leaving the app, the
-  room is recognised again so the window is still in its place (`VisualGyro.robust`).
-- Auto press (looking presses) is off at first and has a switch in the AR view; Type mic turns speech into text in the page.
+- 👍 (or 👌) in front of the camera presses what was looked at when the hand came up (`Hands.kt`, `Signs.kt`, `Aim`).
+  Nothing is pressed by looking alone. The hand model is Google's MediaPipe Gesture Recognizer (Apache 2.0), run on the phone.
+- The inside of an open hand, held still for a second, takes hold of the window; it stays where the hand leaves it.
+- A hand in the picture is left out of the head tracking, so windows do not follow it. After a quick turn, or after leaving
+  the app, the room is recognised again (`VisualGyro.robust`).
+- Type mic turns speech into text in the page.
 - While the camera is on, windows cover at most about 70% of its picture, so the room stays in sight.
 - No assistant, emulators, app patching or installing, Shizuku, notification access or file access.
 

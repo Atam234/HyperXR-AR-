@@ -42,33 +42,29 @@ fun windowWidth(camera: Boolean, watching: Boolean, home: Boolean, size: Float, 
     return minOf((if (home) 0.9f else 0.95f) * size, most)
 }
 
-/** Looking at the same place for [holdMs] clicks it once; the look has to move away before the next click. */
-class Dwell(private val holdMs: Float) {
-    var progress = 0f; private set
-    private var ax = 0f; private var ay = 0f
-    private var target: Any? = null
-    private var fired = false
+/**
+ * What a hand sign presses: the thing that was looked at when the hand came up. Raising a hand moves
+ * the head a little, and the sign takes a moment to be read; without this the press would miss.
+ */
+class Aim {
+    var key: String? = null; private set
+    var a = 0f; private set
+    var y = 0f; private set
+    private var next: String? = null; private var na = 0f; private var ny = 0f; private var ms = 0f; private var away = 0f
 
-    /** [target]: what is looked at (null = nothing). [reach]: how far (radians) still counts as the same place. */
-    fun update(target: Any?, a: Float, y: Float, reach: Float, dtMs: Float): Boolean {
-        val far = abs(a - ax) > reach || abs(y - ay) > reach
-        if (target == null || target != this.target || far) {
-            this.target = target; ax = a; ay = y; progress = 0f; fired = false
-            return false
-        }
-        if (fired) return false
-        progress += dtMs / holdMs
-        if (progress < 1f) return false
-        progress = 0f; fired = true
-        return true
+    /** [key]: the button looked at, or a surface where the exact point counts ([reach] > 0); null = nothing. */
+    fun update(key: String?, a: Float, y: Float, reach: Float, hand: Boolean, dtMs: Float) {
+        val moved = reach > 0f && (abs(a - na) > reach || abs(y - ny) > reach)
+        if (key != next || moved) { next = key; na = a; ny = y; ms = 0f } else ms += dtMs
+        if (key != null && ms >= if (hand) 600f else 150f) { this.key = key; this.a = na; this.y = ny; away = 0f }
+        else if (key == null && !hand) { away += dtMs; if (away > 1500f) this.key = null }
     }
-
-    fun clear() { progress = 0f; fired = true }
+    fun clear() { key = null; next = null; ms = 0f; away = 0f }
 }
 
 /**
  * The phone is put into the headset after Start: until the head is upright and still for a moment
- * the window stays in front of the face, and nothing is pressed by looking.
+ * the window stays in front of the face.
  */
 class Placing {
     var done = false; private set
