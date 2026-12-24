@@ -135,6 +135,7 @@ class VisualGyro(
             }
         }
         tracking = ok
+        together = ok && everywhere(img.w, img.h)
         if (robust && !ok && keyframes.isNotEmpty()) lose()
         if (lostFrames > 0) findBack(pyr) else relocalize(pyr)
         // features for the next frame: the tracked inliers, plus new corners in empty cells
@@ -146,6 +147,17 @@ class VisualGyro(
         if (lostFrames == 0) maybeAddKeyframe(pyr)
         lastProcessUs = (System.nanoTime() - t0) / 1000
         return ok
+    }
+
+    private var lastMatched = 0
+    /** In the last picture nearly every point moved the same way, in all four quarters: the head turned, not a hand. */
+    @Volatile var together = false; private set
+    private fun everywhere(w: Int, h: Int): Boolean {
+        val n = tracked.size / 2
+        if (n < 16 || n < lastMatched * 0.8f) return false
+        val q = IntArray(4)
+        for (i in 0 until n) q[(if (tracked[i * 2] < w / 2) 0 else 1) + if (tracked[i * 2 + 1] < h / 2) 0 else 2]++
+        return q.all { it >= 3 }
     }
 
     private val tracked = ArrayList<Float>(GRID_X * GRID_Y * 2)
@@ -378,6 +390,7 @@ class VisualGyro(
             val still = a.indices.count { a[it].dot(b[it]) > cosS }
             if (still >= maxOf(5, n / 4)) { out.identity(); n = maxOf(still, MIN_MATCHES) }
         }
+        lastMatched = a.size
         if (inlierPx != null && n >= MIN_MATCHES) {
             val cosT = kotlin.math.cos(INLIER_RAD)
             for (k in a.indices) if (out.rotate(a[k]).dot(b[k]) > cosT) { inlierPx += px[k * 2]; inlierPx += px[k * 2 + 1] }

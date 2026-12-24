@@ -75,49 +75,6 @@ class ClearTest {
     private fun turned(p: FloatArray, deg: Double): FloatArray { val c = kotlin.math.cos(Math.toRadians(deg)).toFloat(); val s = kotlin.math.sin(Math.toRadians(deg)).toFloat()
         return FloatArray(p.size) { val x = p[it and 1.inv()]; val y = p[it or 1]; if (it and 1 == 0) x * c - y * s else x * s + y * c } }
 
-    @Test fun signsAreReadFromRealHands() {
-        val got = photos.map { (n, a, b) -> n to Signs.read(a, b) }
-        println(got)
-        assertEquals(Sign.LIKE, got.first { it.first == "thumb_up" }.second)
-        for (n in listOf("fist", "woman_hands")) assertTrue("$n $got", got.filter { it.first == n }.all { it.second == Sign.OTHER })
-        assertEquals(Sign.ONE, got.first { it.first == "pointing_up" }.second); assertEquals(Sign.TWO, got.first { it.first == "victory" }.second)
-        // in each of these pictures one hand points up and one down: only the raised one is a palm
-        for (n in listOf("left_hands", "right_hands")) assertEquals("$n $got", setOf(Sign.PALM, Sign.OTHER), got.filter { it.first == n }.map { it.second }.toSet())
-    }
-
-    @Test fun aThumbTurnedDownDoesNotPress() {
-        val (_, a, b) = photos.first { it.first == "thumb_up" }
-        for (d in listOf(-20.0, 20.0)) assertEquals(Sign.LIKE, Signs.read(turned(a, d), b))
-        for (d in listOf(90.0, 180.0, 270.0)) assertEquals(Sign.OTHER, Signs.read(turned(a, d), b))
-    }
-
-    @Test fun okIsThumbAndFirstFingerTouching() {
-        // a real open hand with its first finger bent to the thumb
-        val (_, a, b) = photos.first { it.first == "left_hands" && Signs.read(it.second, it.third) == Sign.PALM }
-        val w = b.copyOf()
-        for (k in 0..2) { val meet = (b[12 + k] + b[18 + k]) / 2; w[12 + k] = meet; w[24 + k] = meet; w[21 + k] = (meet + b[18 + k]) / 2 }
-        assertEquals(Sign.OK, Signs.read(a, w))
-    }
-
-    @Test fun oneSignPressesOnce() {
-        val l = SignLogic(); var n = 0
-        fun see(s: Sign, times: Int) = repeat(times) { if (l.update(s, 100f)) n++ }
-        see(Sign.OTHER, 3); see(Sign.LIKE, 1); see(Sign.OTHER, 5); assertEquals(0, n)   // a glimpse is not a sign
-        see(Sign.LIKE, 20); assertEquals(1, n)
-        see(Sign.OTHER, 1); see(Sign.LIKE, 3); assertEquals(1, n)                       // a flicker is not a second press
-        see(Sign.OTHER, 5); see(Sign.OK, 3); assertEquals(2, n)
-    }
-
-    @Test fun fingersScrollAndRepeatWhileHeld() {
-        val l = SignLogic(); val got = ArrayList<Int>()
-        fun see(s: Sign, times: Int) = repeat(times) { assertFalse(l.update(s, 100f)); if (l.scroll != 0) got += l.scroll }
-        see(Sign.ONE, 2); see(Sign.OTHER, 5); assertEquals(0, got.size)              // a glimpse does nothing
-        see(Sign.ONE, 10); assertEquals(listOf(1), got)
-        see(Sign.NONE, 1); see(Sign.ONE, 5); assertEquals(listOf(1), got)            // one missed look is not a new sign
-        see(Sign.ONE, 12); assertEquals(listOf(1, 1), got)                           // held: it goes on
-        see(Sign.TWO, 6); assertEquals(listOf(1, 1, -1), got); assertFalse(l.holding)
-    }
-
     /** Signals for taps given as (down, up) times in ms. */
     private fun signals(vararg taps: Pair<Long, Long>, name: String = "TAP"): List<String> {
         val out = ArrayList<String>(); var now = 0L; val todo = ArrayList<Pair<Long, () -> Unit>>()
@@ -181,27 +138,20 @@ class ClearTest {
         assertFalse(Headset.presses(29, true, false)); assertFalse(Headset.presses(66, true, true)); assertTrue(Headset.presses(66, true, false))
     }
 
-    @Test fun aSureSignPressesAtOnce() {
-        val l = SignLogic(); assertTrue(l.update(Sign.LIKE, 0f, true)); assertFalse(l.update(Sign.LIKE, 200f, true))
+
+    @Test fun onlyAnOpenPalmCounts() {
+        val palms = photos.filter { (_, a, b) -> Signs.palm(a, b) }.map { it.first }
+        println("open palms: $palms of ${photos.map { it.first }}")
+        assertTrue("left_hands" in palms && "right_hands" in palms)
+        for (n in listOf("thumb_up", "victory", "pointing_up", "fist")) assertFalse(n, n in palms)
+        val back = photos.first { it.first == "left_hands" && Signs.palm(it.second, it.third) }.second
+        assertFalse(Signs.inside(back, false)); assertTrue(Signs.inside(photos.first { it.first == "thumb_up" }.second, true))
     }
 
-    @Test fun onlyAnOpenHandHeldStillTakesTheWindow() {
-        val l = SignLogic()
-        repeat(8) { l.update(Sign.PALM, 100f) }; assertFalse(l.holding)
-        repeat(4) { l.update(Sign.PALM, 100f) }; assertTrue(l.holding)
-        repeat(10) { l.update(Sign.PALM, 100f, false, it * 0.2f, 0f) }; assertTrue(l.holding)   // now it may move
-        repeat(2) { l.update(Sign.NONE, 100f) }; assertTrue(l.holding)
-        repeat(3) { l.update(Sign.NONE, 100f) }; assertFalse(l.holding)
-        // a hand that passes by, or waves, takes nothing
-        repeat(40) { l.update(Sign.PALM, 100f, false, it * 0.1f, 0f) }; assertFalse(l.holding)
-        // opening the hand on the way to a thumb up presses and does not move
-        val k = SignLogic(); repeat(5) { k.update(Sign.PALM, 100f) }
-        k.update(Sign.LIKE, 100f); assertTrue(k.update(Sign.LIKE, 100f)); assertFalse(k.holding); assertEquals(0f, k.grip, 0f)
-    }
-
-    @Test fun theBackOfTheHandIsKnown() {
-        val back = photos.first { it.first == "left_hands" && Signs.read(it.second, it.third) == Sign.PALM }.second
-        assertFalse(Signs.inside(back, false))                                              // the back of a left hand
-        assertTrue(Signs.inside(photos.first { it.first == "thumb_up" }.second, true))      // a right thumb up, fingers showing
+    @Test fun thePalmTakesTheWindowOnPurpose() {
+        val l = PalmLogic()
+        repeat(4) { l.update(true, 100f) }; assertFalse(l.holding); repeat(3) { l.update(true, 100f) }; assertTrue(l.holding)
+        repeat(3) { l.update(false, 100f) }; assertTrue("a missed look", l.holding); repeat(6) { l.update(false, 100f) }; assertFalse(l.holding)
+        repeat(40) { l.update(true, 100f, it * 0.1f, 0f) }; assertFalse("a waving hand", l.holding)
     }
 }

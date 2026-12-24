@@ -81,7 +81,7 @@ class Eye(private val context: Context, private val head: Head, private val hand
         texture.setDefaultBufferSize(size.width, size.height)
         surface = Surface(texture)
         reader = ImageReader.newInstance(small.width, small.height, ImageFormat.YUV_420_888, 3).apply {
-            setOnImageAvailableListener({ r -> runCatching { r.acquireLatestImage()?.use { hands.offer(it, smallTan, takenAt(it.timestamp)); if (head.byCamera) track(it, smallTan) } } }, handler)
+            setOnImageAvailableListener({ r -> runCatching { r.acquireLatestImage()?.use { hands.offer(it, smallTan); if (head.byCamera) track(it, smallTan) } } }, handler)
         }
         cm.openCamera(id, object : CameraDevice.StateCallback() {
             override fun onOpened(d: CameraDevice) { if (!wanted) { d.close(); return }; device = d; retries = 0; guarded { configure(d) } }
@@ -135,7 +135,7 @@ class Eye(private val context: Context, private val head: Head, private val hand
             for (x in 0 until w) g.px[dst + if (turned) w - 1 - x else x] = b.get(row + x * step * p.pixelStride)
         }
         val f = w / (2 * tan)
-        head.picture(g, f, f)
+        head.picture(g, f, f, img.timestamp)
     }
 
     /** The time a picture was taken, in the clock of the sensors. */

@@ -12,6 +12,7 @@ import android.os.Process
 import android.os.SystemClock
 import android.view.Surface
 import com.hyperxr.headtracking.GrayImage
+import com.hyperxr.headtracking.PoseTrail
 import com.hyperxr.headtracking.RestFinder
 import com.hyperxr.headtracking.StillHold
 import com.hyperxr.headtracking.VisualGyro
@@ -48,7 +49,13 @@ class Head(context: Context, forceCamera: Boolean = false) : SensorEventListener
     private var haveSensor = false
 
     @Volatile private var visual: VisualGyro? = null
-    private val pending = AtomicReference<GrayImage?>(null)
+    private class Shot(val img: GrayImage, val stamp: Long)
+    private val pending = AtomicReference<Shot?>(null)
+    private val trail = PoseTrail()
+    /** For the report: degrees turned so far, by the camera and by the sensors, and pictures drawn without their own rotation. */
+    @Volatile var byPicture = 0f; private set
+    @Volatile var bySensor = 0f; private set
+    @Volatile var unmatched = 0; private set
     private val seen = Quat()          // newest camera rotation
     private var haveSeen = false
     private val lastSensor = Quat(); private var haveLast = false
@@ -101,14 +108,14 @@ class Head(context: Context, forceCamera: Boolean = false) : SensorEventListener
 
     // ------------------------------------------------------------------ camera
     /** A small grey picture, the right way up; [fx], [fy] in its pixels. Camera thread. */
-    fun picture(img: GrayImage, fx: Float, fy: Float) {
+    fun picture(img: GrayImage, fx: Float, fy: Float, stamp: Long) {
         if (visual == null) visual = VisualGyro(fx, fy, img.w / 2f, img.h / 2f, robust = true).also { v ->
             // starts where the sensors are, so nothing jumps when the camera takes over
             val now = Quat()
             if (synchronized(lock) { if (haveSensor) now.set(quats[(n - 1) and 255]); haveSensor }) v.reset(worldFix.mul(now, Quat()).mul(fix, Quat()).normalize())
             else if (haveUp) v.reset(Quat.fromTo(headUp().normalize(), Vec3(0f, 1f, 0f)))
         }
-        if (pending.getAndSet(img) == null) handler.post { follow() }
+        if (pending.getAndSet(Shot(img, stamp)) == null) handler.post { follow() }
     }
     @Volatile var frames = 0; private set
     @Volatile var lost = 0; private set
@@ -119,11 +126,11 @@ class Head(context: Context, forceCamera: Boolean = false) : SensorEventListener
     /** A hand in the picture, see [VisualGyro.ignore]. */
     fun ignore(box: FloatArray?) { visual?.ignore = box }
     /** Head rotation when a picture was taken, not smoothed. */
-    fun at(ns: Long, out: Quat): Boolean = if (byCamera) synchronized(lock) { if (haveSeen) yaw0.mul(seen, out).normalize(); haveSeen } else poseAt(ns, out)
+    fun at(stamp: Long, out: Quat): Boolean = byCamera && trail.at(stamp, out) && run { yaw0.mul(out.copy(), out).normalize(); true }
     private fun headUp() = fix.conjugate(Quat()).rotate(Vec3(up.x, up.y, up.z))
 
     private fun follow() {
-        val img = pending.getAndSet(null) ?: return
+        val shot = pending.getAndSet(null) ?: return; val img = shot.img
         val v = visual ?: return
         val before = v.orientation.copy()
         val ok = v.process(img, SystemClock.elapsedRealtimeNanos())
@@ -132,13 +139,17 @@ class Head(context: Context, forceCamera: Boolean = false) : SensorEventListener
             val h = worldFix.mul(now, Quat()).mul(fix, Quat()).normalize()
             // a jump is a disturbed compass, not a head
             if (!ok && v.ignore == null && haveLast && lastSensor.angleTo(h) < 0.4f) v.orientation.set(before.mul(lastSensor.conjugate(Quat()).mul(h, Quat()), Quat())).normalize()
+            if (haveLast) bySensor += Math.toDegrees(lastSensor.angleTo(h).toDouble()).toFloat()
             lastSensor.set(h); haveLast = true
         }
         // looking for the room after the app was left may turn the view; afterwards only the head may
         val t = SystemClock.elapsedRealtimeNanos(); val dt = ((t - followNs) / 1e9f).coerceIn(0f, 0.2f); followNs = t
+        val jump = finding
         if (finding) { finding = v.lost; hold.clear() }
-        else { val still = rest.still; if (still) held++; hold.apply(before, v.orientation, still, t, dt) }
+        else { val still = rest.still && !v.together; if (still) held++; hold.apply(before, v.orientation, still, t, dt) }
         if (haveUp) headUp().let { if (it.length() in 9.3f..10.3f) v.applyGravity(it, 0.02f) }
+        trail.add(shot.stamp, v.orientation, jump)
+        byPicture += Math.toDegrees(before.angleTo(v.orientation).toDouble()).toFloat()
         frames++; if (!ok) lost++; searching = v.lost
         synchronized(lock) { seen.set(v.orientation); haveSeen = true }
     }
@@ -147,9 +158,10 @@ class Head(context: Context, forceCamera: Boolean = false) : SensorEventListener
     /** Which way the head faces before centring (radians). */
     @Volatile var yaw = 0f; private set
 
-    /** Head rotation for the frame drawn now. */
-    fun pose(out: Quat) {
-        if (byCamera && synchronized(lock) { if (haveSeen) tmp.set(seen); haveSeen }) steadied(tmp, tmp)
+    /** Head rotation for the frame drawn now, over the camera picture taken at [stamp] (0 = none is drawn). */
+    fun pose(out: Quat, stamp: Long = 0L) {
+        if (byCamera && stamp != 0L && trail.at(stamp, tmp)) steadied(tmp, tmp)
+        else if (byCamera && synchronized(lock) { if (haveSeen) tmp.set(seen); haveSeen }) { if (stamp != 0L) unmatched++; steadied(tmp, tmp) }
         else synchronized(lock) {
             if (haveSensor) {
                 val i = (n - 1) and 255
@@ -181,11 +193,14 @@ class Head(context: Context, forceCamera: Boolean = false) : SensorEventListener
         val now = System.nanoTime(); val dt = (now - steadyNs) / 1e9f
         if (steadyNs == 0L || dt > 0.5f) steady.set(q)
         else steady.slerp(q, gain(steady.angleTo(q), dt), steady)
+        // never far from the picture: more would show as a window that goes along with the head
+        steady.angleTo(q).let { if (it > LEASH) steady.slerp(q, 1f - LEASH / it, steady) }
         steadyNs = now
         out.set(steady)
     }
 
     companion object {
+        private const val LEASH = 0.004f
         /** Share of the difference taken this frame: little for a tremble, nearly all for a turn. */
         fun gain(angle: Float, dt: Float) = 1f - exp(-dt * (3f + 45f * (angle / 0.026f).coerceAtMost(1f)))
 

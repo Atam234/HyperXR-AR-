@@ -102,11 +102,7 @@ class MainActivity : Activity() {
         heard = text("", 17f, ACCENT, 18)
         teachButton = button("", false, 10) { teach() }
         report = text("", 13f, DIM, 14)
-        text("Press Start AR and put the phone in the headset.\n\nPRESS: look at a button, then press the button of your Bluetooth headset, or tap the side of the VR headset once with a finger.\n\nEARPHONES: tap twice to scroll down, three times to scroll up, hold to speak and type. Set up left and right to give each side its own job.\n\nMOVE THE WINDOW: press Move, look where you want it, press again. It stays there.", 15f, DIM, 14)
-        lateinit var signs: Button
-        fun signsText() = "Hand signs: " + if (prefs.signs) "on" else "off"
-        signs = button(signsText(), false, 14) { prefs.signs = !prefs.signs; signs.text = signsText() }
-        text("With the back camera uncovered: 👍 press, ☝ next video or down, ✌ back or up. Slows small phones.", 13f, DIM, 6)
+        text("Press Start AR and put the phone in the headset.\n\nPRESS: look at a button, then press the button of your Bluetooth headset, or tap the side of the VR headset once with a finger.\n\nEARPHONES: tap twice to scroll down, three times to scroll up, hold to speak and type. Set up left and right to give each side its own job.\n\nMOVE THE WINDOW: press Move, then show your open palm to the camera and carry it. Lower your hand and it stays. Without the palm: look at the new place and press.", 15f, DIM, 14)
 
         text("Headset", 18f, top = 28)
         val now = ViewerCatalog.byId(prefs.viewer) ?: ViewerCatalog.all.first()
@@ -146,7 +142,7 @@ class MainActivity : Activity() {
         if (need.isEmpty() || prefs.asked && checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) { startActivity(i); return }
         start = i
         AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert).setTitle("Camera and microphone")
-            .setMessage("The camera shows your room and follows your head and hand signs. The microphone is used only after you press Voice or a mic button, or hold your earphone. Camera pictures never leave the phone.")
+            .setMessage("The camera shows your room and follows your head, and your palm while you move a window. The microphone is used only after you press Voice or a mic button, or hold your earphone. Camera pictures never leave the phone.")
             .setPositiveButton("Continue") { _, _ -> prefs.asked = true; requestPermissions(need.toTypedArray(), ASK) }.show()
     }
 
@@ -176,7 +172,7 @@ class MainActivity : Activity() {
         const val PICK = 1; const val ASK = 2
         val ACCENT = Color.rgb(77, 208, 200); val CARD = Color.rgb(37, 48, 70); val DIM = Color.rgb(170, 182, 204)
         const val PRIVACY = "HyperMagic Clear has no account, no ads and no tracking, and its makers receive nothing.\n\n" +
-            "Camera: shows your room and follows your head and hand signs, on the phone itself. Pictures are used at once and never saved or sent.\n\n" +
+            "Camera: shows your room and follows your head, and your palm while you move a window, on the phone itself. Pictures are used at once and never saved or sent.\n\n" +
             "Microphone: only after you press Voice, Type mic or Search mic, or hold your earphone for it. Your phone's speech service (usually Google) turns speech into text.\n\n" +
             "Websites: they open in Android's web view and follow their own privacy rules. Cookies stay on this phone; clear the app's data to delete them.\n\n" +
             "Videos: only the ones you pick."

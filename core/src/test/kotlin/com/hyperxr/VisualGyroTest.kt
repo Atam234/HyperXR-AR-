@@ -178,7 +178,7 @@ class VisualGyroTest {
             val o = yawPitch(turn * maxOf(0, i - 29).coerceAtMost(25), 0f)
             val before = g.orientation.copy()
             g.process(render(o).let { if (hand) withHand(it, 80 + (i % 9) * 4, hy, r) else it }, i * 50_000_000L)
-            hold.apply(before, g.orientation, turn == 0f || i < 30 + late || i > 62, i * 50_000_000L, 0.05f)
+            hold.apply(before, g.orientation, (turn == 0f || i < 30 + late || i > 62) && !g.together, i * 50_000_000L, 0.05f)
             end = VisualGyro.angleDeg(g.orientation, expected(yawPitch(0f, 0f), o))
             if (i < 30) rest = maxOf(rest, end)
         }
@@ -191,6 +191,37 @@ class VisualGyroTest {
             for (turn in listOf(0.2f, 0.5f, 2f)) for (late in listOf(0, 3, 6)) for (hand in listOf(false, true)) {
                 val (_, end) = heldVisit(38, turn, late, hand); println("turn $turn, sensors $late late, hand $hand, plain $bare: off by $end deg"); assertTrue("turn $turn late $late hand $hand: $end deg", end < 1.5f)
             }
+        }
+    }
+
+    /** The motion sensors never notice the turn (some phones only pretend to have them): the window must still stay on the room. */
+    @Test fun aTurnCountsEvenWhenTheSensorsMissIt() {
+        for (bare in listOf(false, true)) { plain = bare
+            for (turn in listOf(0.2f, 0.5f, 2f)) {
+                val g = VisualGyro(f, f, w / 2f, h / 2f, robust = true); val hold = com.hyperxr.headtracking.StillHold(); var worst = 0f
+                for (i in 0..49) {
+                    val o = yawPitch(turn * maxOf(0, i - 10), 0f); val before = g.orientation.copy()
+                    g.process(render(o), i * 33_000_000L); hold.apply(before, g.orientation, !g.together, i * 33_000_000L, 0.033f)
+                    worst = maxOf(worst, VisualGyro.angleDeg(g.orientation, expected(yawPitch(0f, 0f), o)))
+                }
+                println("sensors blind, turn $turn, plain $bare: $worst deg"); if (!bare) assertTrue("$turn: $worst", worst < 1.5f)
+            }
+        }
+    }
+
+    /** A head that starts, turns at up to [speed] degrees a second and stops; pictures 30 a second, measured 45 ms after they are shown. */
+    @Test fun theWindowStaysOnThePictureThatIsShown() {
+        for (speed in listOf(30f, 100f, 200f)) {
+            fun yaw(t: Float) = if (t < 0.3f) 0f else speed * ((t - 0.3f) / 2 - kotlin.math.sin((t - 0.3f) * 6.283f) / 12.566f)
+            val trail = com.hyperxr.headtracking.PoseTrail(); var fed = 0; var newest = 0f; var worst = 0f; var before = 0f; val q = Quat()
+            for (tick in 0 until 78) {
+                val now = tick / 60f; val shown = (now * 30).toInt() / 30f
+                while (fed / 30f + 0.045f <= now) { newest = yaw(fed / 30f); trail.add((fed / 30f * 1e9f).toLong() + 1, yawPitch(newest, 0f)); fed++ }
+                if (fed < 2) continue
+                assertTrue(trail.at((shown * 1e9f).toLong() + 1, q))
+                worst = maxOf(worst, VisualGyro.angleDeg(q, yawPitch(yaw(shown), 0f))); before = maxOf(before, kotlin.math.abs(newest - yaw(shown)))
+            }
+            println("turning at $speed deg/s: window off by $worst deg, was $before"); assertTrue("$speed: $worst", worst < speed * 0.012f)
         }
     }
 

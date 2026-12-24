@@ -37,7 +37,7 @@ class Scene {
  * afterwards: that second pass is what makes phone VR blurry, and what costs the most.
  */
 class Renderer(private val scene: Scene, private val before: (Renderer) -> Unit, private val ready: (camera: SurfaceTexture, page: SurfaceTexture, movie: SurfaceTexture) -> Unit) : GLSurfaceView.Renderer {
-    class Stream { var tex = 0; var st: SurfaceTexture? = null; @Volatile var fresh = false; @Volatile var has = false; val m = FloatArray(16); var stamp = 0L }
+    class Stream { var tex = 0; var st: SurfaceTexture? = null; val waiting = java.util.concurrent.atomic.AtomicInteger(); @Volatile var has = false; val m = FloatArray(16); var stamp = 0L }
     val camera = Stream(); val page = Stream(); val movie = Stream()
     @Volatile var lens = Lens(0.22f, 0.24f, 42f)
     @Volatile var eyesMm = 63f
@@ -63,11 +63,11 @@ class Renderer(private val scene: Scene, private val before: (Renderer) -> Unit,
         buildMesh()
         scene.items.forEach { it.sheet.lost() }
         for (s in listOf(camera, page, movie)) {
-            val id = IntArray(1); glGenTextures(1, id, 0); s.tex = id[0]; s.has = false; s.fresh = false
+            val id = IntArray(1); glGenTextures(1, id, 0); s.tex = id[0]; s.has = false; s.waiting.set(0)
             glBindTexture(OES, s.tex)
             glTexParameteri(OES, GL_TEXTURE_MIN_FILTER, GL_LINEAR); glTexParameteri(OES, GL_TEXTURE_MAG_FILTER, GL_LINEAR)
             glTexParameteri(OES, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE); glTexParameteri(OES, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE)
-            s.st = SurfaceTexture(s.tex).also { it.setOnFrameAvailableListener { _ -> s.fresh = true } }
+            s.st = SurfaceTexture(s.tex).also { it.setOnFrameAvailableListener { _ -> s.waiting.incrementAndGet() } }
         }
         ready(camera.st!!, page.st!!, movie.st!!)
     }
@@ -75,9 +75,9 @@ class Renderer(private val scene: Scene, private val before: (Renderer) -> Unit,
     override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) { w = width; h = height }
 
     private fun latch(s: Stream) {
-        if (!s.fresh) return
-        s.fresh = false
-        try { s.st?.updateTexImage(); s.st?.getTransformMatrix(s.m); s.stamp = s.st?.timestamp ?: 0L; s.has = true } catch (_: RuntimeException) {}
+        // pictures wait in a queue: taking only one after a slow frame would show an old one from then on
+        val n = s.waiting.getAndSet(0); if (n == 0) return
+        try { repeat(n.coerceAtMost(8)) { s.st?.updateTexImage() }; s.st?.getTransformMatrix(s.m); s.stamp = s.st?.timestamp ?: 0L; s.has = true } catch (_: RuntimeException) {}
     }
 
     override fun onDrawFrame(gl: GL10?) {

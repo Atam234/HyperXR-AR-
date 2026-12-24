@@ -43,8 +43,8 @@ fun windowWidth(camera: Boolean, watching: Boolean, home: Boolean, size: Float, 
 }
 
 /**
- * What a hand sign presses: the thing that was looked at when the hand came up. Raising a hand moves
- * the head a little, and the sign takes a moment to be read; without this the press would miss.
+ * What a tap presses: the thing that was looked at just before it. Raising a hand to tap moves
+ * the head a little, and the tap takes a moment to arrive; without this the press would miss.
  */
 class Aim {
     var key: String? = null; private set

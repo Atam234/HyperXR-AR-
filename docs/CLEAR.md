@@ -7,19 +7,17 @@ made for phones with about 4 GB of memory, including phones without a real gyros
 - One drawing pass at the full resolution of the screen; the lens correction is in the vertex shader.
 - The resolution never drops. If the phone cannot keep up, sharpening goes first, then extra samples.
 - Without a real gyroscope the head is followed with the camera picture (`Head.kt`).
+- Windows are drawn with the rotation of the very camera picture that is shown (`PoseTrail.kt`), so they stay on the room.
 - While the phone rests by its motion sensors, nothing in the camera picture moves the windows (`StillHold.kt`).
-- Move, then a second press, puts the window where the user looks. The hand no longer moves windows.
+- Move: the open palm carries the window (`Hands.kt`, `Signs.kt`, Google's MediaPipe model, Apache 2.0, on the phone), or a second press puts it
+  where the user looks. The camera is searched for a hand only then.
 - Earphones: once press, twice down, three times up, hold for the mic; or taught per side on the first screen (`Taps.kt`), since
   Bluetooth does not tell which side was tapped.
 - A finger tap on the headset presses what is looked at (`Knock.kt`): a short jolt in the accelerometer with quiet around it.
 - The first screen shows what reached the app the last time (taps, headset keys, hands), to find what fails on a phone.
 - Volume up, and the button of Bluetooth earphones or a small remote presses what is looked at; their next and previous scroll (`Headset.kt`).
   Silence is played while the AR view is open, or Android would give the button to another app.
-- Hand signs are off until switched on in the first screen. 👍 (or 👌) in front of the camera presses what was looked at when the hand came up (`Hands.kt`, `Signs.kt`, `Aim`).
-  Nothing is pressed by looking alone. The hand model is Google's MediaPipe Gesture Recognizer (Apache 2.0), run on the phone.
-- ☝ scrolls to the next video or further down a page, ✌ back up, repeating while held; ten seconds on or back in a full
-  screen video. Pages get a real swipe (`Page.scroll`).
-- The inside of an open hand, held still for a second, takes hold of the window; it stays where the hand leaves it.
+- Nothing is pressed by looking alone.
 - A hand in the picture is left out of the head tracking, so windows do not follow it. After a quick turn, or after leaving
   the app, the room is recognised again (`VisualGyro.robust`).
 - Type mic turns speech into text in the page.
@@ -38,7 +36,7 @@ safety form and a review by Google, which can say no.
 
 HyperMagic Clear has no account, no ads and no tracking, and its makers receive nothing.
 
-- **Camera:** shows your room and follows your head and hand signs, on the phone itself. Pictures are used at once and never saved or sent.
+- **Camera:** shows your room and follows your head, and your palm while you move a window, on the phone itself. Pictures are used at once and never saved or sent.
 - **Microphone:** used only after you press Voice, Type mic or Search mic. The phone's own speech service (usually Google's)
   turns speech into text and may send the sound to its servers under its own privacy policy.
 - **Websites:** open in Android System WebView and follow their own privacy policies. Cookies stay on

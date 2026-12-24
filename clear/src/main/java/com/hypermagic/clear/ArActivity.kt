@@ -79,14 +79,12 @@ class ArActivity : Activity() {
         prefs = Prefs(this); size = prefs.size; view = if (checkSelfPermission(android.Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED) 0 else 2
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         if (Build.VERSION.SDK_INT >= 28) window.attributes = window.attributes.apply { layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES }
-        head = Head(this, debuggable && intent.getBooleanExtra("cam", false)); hands = Hands(this, head, { signed = true }, { down -> signAt = SystemClock.uptimeMillis(); ui.post { flick(down) } }) { ui.post { say("Hand signs do not work on this phone. Tap the headset instead") } }; eye = Eye(this, head, hands); voice = Voice(this)
+        head = Head(this, debuggable && intent.getBooleanExtra("cam", false)); hands = Hands(this, head) { ui.post { say("The palm does not work on this phone. Look at a place and press") } }; eye = Eye(this, head, hands); voice = Voice(this)
         // the tap itself shakes the look a little: what was looked at just before counts
         knock = Knock(this, ui) { knocks++; Log.i(TAG, "knock"); // a tap on an earphone shakes the phone too: what the earphone sends counts then
             val at = SystemClock.uptimeMillis()
             ui.postDelayed({ if (resumed && placing.done && headset.rawAt < at - 600) signed = true }, if (headset.connected) 450 else 0)
         }
-        if (!prefs.signs) hands.rest = -1
-        hands.onChange = { ui.post { showHand() } }
         headset = Headset(this, ui) { when (it) { Tap.PRESS -> signed = true; Tap.MIC -> { click(); dictate() }; else -> { signAt = SystemClock.uptimeMillis(); flick(it == Tap.DOWN) } } }
         headset.learned = TapReader.read(prefs.taps)
         page = Page(this, ::say) { on -> theater = on; bar() }
@@ -147,7 +145,7 @@ class ArActivity : Activity() {
         lastUsed = SystemClock.uptimeMillis()
     }
     override fun onPause() {
-        resumed = false; headset.stop(); knock.stop(); report(); voice.cancel(); movie.play(false); page.pause()
+        resumed = false; moving = false; hands.on = false; headset.stop(); knock.stop(); report(); voice.cancel(); movie.play(false); page.pause()
         eye.stop(); head.stop(); gl.onPause()
         super.onPause()
     }
@@ -155,7 +153,8 @@ class ArActivity : Activity() {
     private fun report() {
         prefs.report = "Taps on the headset: $knocks (strongest %.1f, ${knock.readings} readings)\n".format(knock.finder.peak) +
             "Headset button: ${headset.count}, last: ${headset.heard}, connected: ${if (headset.connected) "yes" else "no"}\n" +
-            "Hand: looked ${hands.looks} times, seen ${hands.found}, signs ${hands.signs}, %.0f ms each\n".format(hands.costMs) +
+            "Turned: camera %.0f, sensor %.0f degrees, not matched ${head.unmatched}\n".format(head.byPicture, head.bySensor) +
+            "Palm: looked ${hands.looks} times, seen ${hands.found}, %.0f ms each\n".format(hands.costMs) +
             "Phone resting: ${head.held} of ${head.frames} pictures, shake %.2f, turn %.1f, ${head.sensorName}\n".format(head.rest.shake, Math.toDegrees(head.rest.turned.toDouble())) +
             "Picture: %.0f per second, camera ${eye.size}, tracking ${if (head.byCamera) "camera" else "sensor"} ${head.frames}, lost ${head.lost}".format(fps) +
             listOfNotNull(eye.error, hands.problem.ifEmpty { null }).joinToString("") { "\nProblem: $it" }
@@ -179,7 +178,7 @@ class ArActivity : Activity() {
         i.getStringExtra("hand")?.let { hands.photo = android.graphics.BitmapFactory.decodeFile(it) }
         if (i.getBooleanExtra("tap", false)) ui.postDelayed({ knock.pretend() }, 20000)
         i.getStringExtra("say")?.let { command(it) }; i.getStringExtra("hear")?.let { heard(it) }; i.getStringExtra("press")?.let { press(it) }; i.getStringExtra("open")?.let { openPage(it) }
-        Log.i(TAG, "fps %.0f, quality %d, byCamera %s, camera %s, error %s, yaw %.1f, seen %d, lost %d, placed %s, hand %s %.0f ms, at %.2f %.2f, searching %s".format(fps, renderer.quality, head.byCamera, eye.size, eye.error, Math.toDegrees(head.yaw.toDouble()), head.frames, head.lost, placing.done, hands.sign, hands.costMs, placeA, placeY, head.searching))
+        Log.i(TAG, "fps %.0f, quality %d, byCamera %s, camera %s, error %s, yaw %.1f, seen %d, lost %d, placed %s, palm %s %.0f ms, at %.2f %.2f, searching %s".format(fps, renderer.quality, head.byCamera, eye.size, eye.error, Math.toDegrees(head.yaw.toDouble()), head.frames, head.lost, placing.done, hands.palm != null, hands.costMs, placeA, placeY, head.searching))
     }
     /** Test builds: time (ms) to leave the slow emulator between frames. */
     @Volatile private var nap = 0L
@@ -207,18 +206,20 @@ class ArActivity : Activity() {
     private var held = false; private var gripA = 0f; private var gripY = 0f
     @Volatile private var signAt = 0L; @Volatile private var returned = 0L
 
-    /** While an open palm is up, the window goes where the hand goes; lowered, it stays there. */
+    /** After Move: while an open palm is up, the window goes where the hand goes; lowered, it stays there. */
     private fun carry(dt: Float) {
-        if (!moving || !placing.done) { held = false; return }
-        if (!held) { held = true; gripA = turn(placeA - gazeA); gripY = placeY - gazeY }
-        val k = 1f - exp(-dt * 12f)
-        placeA = turn(placeA + turn(gazeA + gripA - placeA) * k)
-        placeY += ((gazeY + gripY).coerceIn(-0.6f, 0.9f) - placeY) * k
+        if (!moving) { held = false; return }
+        val p = if (placing.done) hands.palm else null
         lastUsed = SystemClock.uptimeMillis()
+        if (p == null) { held = false; if (carried || lastUsed - movingSince > 30_000) put(); return }
+        if (!held) { held = true; carried = true; gripA = turn(placeA - p.a); gripY = placeY - p.y }
+        val k = 1f - exp(-dt * 12f)
+        placeA = turn(placeA + turn(p.a + gripA - placeA) * k)
+        placeY += ((p.y + gripY).coerceIn(-0.6f, 0.9f) - placeY) * k
     }
-    /** Move was pressed: the window goes along with the look until the next press. */
-    @Volatile private var moving = false
-    private var gazeA = 0f; private var gazeY = 0f
+    private fun put() { moving = false; hands.on = false; ui.post { say("The window stays here") } }
+    /** Move was pressed. Nothing else ever moves the window. */
+    @Volatile private var moving = false; @Volatile private var carried = false; @Volatile private var movingSince = 0L
     private fun turn(a: Float) = atan2(sin(a), cos(a))
     private fun centre() { placeA = 0f; placeY = 0f; head.recenter() }
 
@@ -227,8 +228,8 @@ class ArActivity : Activity() {
     private fun frame(r: Renderer) {
         val t = System.nanoTime(); val dt = if (lastNs == 0L) 0.016f else ((t - lastNs) / 1e9f).coerceIn(0.001f, 0.2f); lastNs = t
         if (nap > 0) Thread.sleep(nap) else pace(dt)
-        head.pose(scene.head)
         val showCamera = view < 2
+        head.pose(scene.head, if (showCamera && r.camera.has) r.camera.stamp else 0L)
         scene.zoom = if (showCamera) ZOOM else 1f
         scene.camera = showCamera; scene.light = if (view == 1) 0.4f else 1f
         r.camTanX = eye.tanX; r.camTanY = eye.tanY
@@ -254,7 +255,6 @@ class ArActivity : Activity() {
         // where the middle of the view points
         scene.head.rotate(dir.set(0f, 0f, -1f), dir)
         val a = atan2(dir.x, -dir.z); val y = dir.y / max(hypot(dir.x, dir.z), 0.05f)
-        gazeA = a; gazeY = y
         val now = SystemClock.uptimeMillis()
         if (returned > 0 && (!head.searching || now - returned > 4000)) {
             if (head.searching) { placing = Placing(); placeA = 0f; placeY = 0f }
@@ -272,7 +272,7 @@ class ArActivity : Activity() {
         val item = scene.items.firstOrNull { it.on && it.area.contains(a, y) && it.alpha > 0.15f }
         val button = item?.sheet?.hit(item.area.u(a), item.area.v(y))
         val onWindow = m == Mode.PAGE && item == null && scene.area.contains(a, y)
-        // the button, or the point, that a hand sign presses
+        // the button, or the point, that a tap presses
         val hand = hands.seen
         val inMovie = m == Mode.MOVIE && item == null && scene.area.contains(a, y)
         if (aimMode != m) { aimMode = m; aim.clear() }
@@ -287,9 +287,13 @@ class ArActivity : Activity() {
             scene.mark.yaw = g.yaw + (b.box.centerX() / s.w - 0.5f) * g.width; scene.mark.width = b.box.width() / s.w * g.width
             scene.mark.top = g.top - b.box.top / s.h * th; scene.mark.bottom = g.top - b.box.bottom / s.h * th
         }
-        if ((pressed || sign) && moving) { moving = false; pressed = false; signAt = now; click(); ui.post { say("The window stays here") } }
+        if ((pressed || sign) && moving) {
+            // not carried by the palm: it goes to the place looked at, once
+            if (!carried) { placeA = a; placeY = (y - 0.12f * z).coerceIn(-0.6f, 0.9f) }
+            pressed = false; signAt = now; click(); put()
+        }
         else if (pressed || sign) {
-            // the headset's button presses at once what is looked at; a sign, what was looked at when the hand came up
+            // the headset's button presses at once what is looked at; a tap, what was looked at just before it
             val key = if (sign) aim.key ?: button?.id else button?.id ?: if (onWindow) PAGE else if (inMovie) "play" else null
             pressed = false; lastUsed = now; signAt = now
             if (key != null) {
@@ -360,8 +364,8 @@ class ArActivity : Activity() {
                 "smaller" -> { size = (size - 0.1f).coerceAtLeast(0.7f); prefs.size = size }
                 "bigger" -> { size = (size + 0.1f).coerceAtMost(1.4f); prefs.size = size }
                 "view" -> setView((view + 1) % 3)
-                "move" -> { moving = true; say("Look where you want the window, then press again") }
-                "center" -> { moving = false; centre() }
+                "move" -> { carried = false; movingSince = SystemClock.uptimeMillis(); hands.on = view < 2; moving = true; say(if (view < 2) "Show your open palm to carry the window, or look at a place and press" else "Look at the new place, then press") }
+                "center" -> { moving = false; hands.on = false; centre() }
                 "play" -> { movie.toggle() }
                 "less" -> movie.skip(-10_000)
                 "more" -> movie.skip(10_000)
@@ -369,7 +373,7 @@ class ArActivity : Activity() {
         }
     }
 
-    /** ☝ next, ✌ back: the next video or more of the page; in a full screen video, ten seconds. */
+    /** Down or up: the next video or more of the page; in a full screen video, ten seconds. */
     private fun flick(down: Boolean) {
         if (!placing.done || typing) return
         Log.i(TAG, "flick $down")
@@ -396,15 +400,6 @@ class ArActivity : Activity() {
         note = t; lastUsed = SystemClock.uptimeMillis(); bar()
         ui.removeCallbacks(quiet); ui.postDelayed(quiet, 7000)
     }
-    /** Says what the camera makes of the hand, so it is clear what to change when a sign does not work. */
-    private fun showHand() {
-        val t = if (!hands.seen) "" else when (hands.sign) {
-            Sign.LIKE, Sign.OK -> "👍 press"; Sign.ONE -> "☝ next"; Sign.TWO -> "✌ back"; else -> "Hand seen. Show 👍, or tap the headset"
-        }
-        if (t != handNote) { handNote = t; if (note.isEmpty()) { if (t.isNotEmpty()) lastUsed = SystemClock.uptimeMillis(); bar() } }
-    }
-    private var handNote = ""
-
     private val quiet = Runnable { note = ""; bar() }
 
     private fun drawHome() {
@@ -420,7 +415,7 @@ class ArActivity : Activity() {
             Mode.PAGE -> listOf("home" to "Home", "back" to "Back", "up" to "Up", "down" to "Down", "mic" to "Type mic", "keys" to "Keyboard", "voice" to "Voice", v, "move" to "Move", "center" to "Center", "smaller" to "Smaller", "bigger" to "Bigger", "loud" to "Louder")
             Mode.MOVIE -> listOf("home" to "Home", "less" to "− 10 s", "play" to if (movie.playing) "Pause" else "Play", "more" to "+ 10 s", "voice" to "Voice", v, "move" to "Move", "center" to "Center", "smaller" to "Smaller", "bigger" to "Bigger", "loud" to "Louder")
         }
-        dock.sheet.draw(Sheet.grid(cells, 4, 24f, 60f, 1000f, 324f), note = note.ifEmpty { handNote }, strong = lit())
+        dock.sheet.draw(Sheet.grid(cells, 4, 24f, 60f, 1000f, 324f), note = note, strong = lit())
     }
 
     private fun drawKeys() {
