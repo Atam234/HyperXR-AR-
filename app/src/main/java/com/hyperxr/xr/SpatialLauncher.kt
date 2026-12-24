@@ -1092,7 +1092,8 @@ class SpatialLauncher(override val activity: android.app.Activity, private val r
         })
         sr.startListening(android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, java.util.Locale.getDefault().toLanguageTag())
+            putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE,
+                com.hyperxr.assistant.GeminiSettings(activity).speechLanguage.ifEmpty { java.util.Locale.getDefault().toLanguageTag() })
         })
     }
 
@@ -1364,6 +1365,14 @@ class SpatialLauncher(override val activity: android.app.Activity, private val r
         com.hyperxr.assistant.Assistant(activity, object : com.hyperxr.assistant.AssistantHost {
             override fun snapshot() = runtimeSnapshot()
             override fun run(cmd: com.hyperxr.voice.VoiceCommand) { glTasks += { runVoice(cmd) } }
+            override fun onGl(task: () -> Unit) { glTasks += task }
+            override fun frontWindow() = if (windowsMinimized) null else appWindows.lastOrNull { it.visible && it !is com.hyperxr.emulators.EmulatorWindow }
+            override fun isOpen(w: SpatialWindow) = appWindows.contains(w)
+            override fun openPage(url: String, w: SpatialWindow?) {
+                windowsMinimized = false; libraryShown = false
+                if (w is com.hyperxr.browser.BrowserWindow || w is WebWindow) w.openUrl(url)
+                else openBrowser(url, app.settings.current.network.webAppsDesktopMode)
+            }
         })
     }
 

@@ -102,6 +102,8 @@ abstract class SpatialWindow(val title: String, val screen: VirtualScreen, overr
     protected var lastPointerId = 0
     /** Shown by the launcher: the window asks for the XR keyboard (a text field got focus). */
     var onKeyboardRequest: (() -> Unit)? = null
+    /** False while a text field tapped at [tapMs] (uptime) has not taken the focus yet, when that is known. */
+    open fun fieldReady(tapMs: Long): Boolean = true
     abstract fun back()
     abstract fun close()
     open val supportsReload: Boolean get() = false

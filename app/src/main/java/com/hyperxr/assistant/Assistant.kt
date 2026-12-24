@@ -5,6 +5,8 @@ import com.google.mediapipe.tasks.genai.llminference.LlmInference
 import com.google.mediapipe.tasks.genai.llminference.LlmInferenceSession
 import com.hyperxr.diagnostics.Diagnostics
 import com.hyperxr.voice.VoiceCommand
+import com.hyperxr.windows.SpatialWindow
+import com.hyperxr.windows.WindowShot
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
@@ -15,6 +17,13 @@ import java.util.concurrent.Executors
 interface AssistantHost {
     fun snapshot(): RuntimeSnapshot
     fun run(cmd: VoiceCommand)
+    /** Runs [task] on the GL thread. */
+    fun onGl(task: () -> Unit)
+    /** The window in front the assistant can operate (null = none). */
+    fun frontWindow(): SpatialWindow?
+    fun isOpen(w: SpatialWindow): Boolean
+    /** Opens a web page in [w] when it is a browser, else in a browser window. */
+    fun openPage(url: String, w: SpatialWindow?)
 }
 
 /**
@@ -22,8 +31,15 @@ interface AssistantHost {
  * offline once downloaded) that sees the runtime state, answers questions and runs launcher
  * actions. Speech comes from the Android/Google recognizer as text, typed text works the same.
  * Without a model it still runs the plain commands the keyword parser understands.
+ *
+ * With a Gemini key saved ([GeminiSettings]) Gemini answers instead, online: it also sees the
+ * window in front and can open pages, tap, type and scroll in it ([GeminiAgent]).
  */
 class Assistant(private val context: Context, private val host: AssistantHost) {
+    /** Longest wait for a page to load before looking at it anyway. */
+    private val LOAD_MS = 45_000L
+    /** Longest wait for a tapped text field to take the focus. */
+    private val FIELD_MS = 12_000L
     class Message(val fromUser: Boolean, val text: String)
 
     private val prefs = context.getSharedPreferences("assistant", Context.MODE_PRIVATE)
@@ -42,6 +58,15 @@ class Assistant(private val context: Context, private val host: AssistantHost) {
     /** Bumped on every change so panels know when to redraw. */
     @Volatile var version = 0; private set
     private val history = ArrayList<Pair<String, String>>()
+
+    val gemini = GeminiSettings(context)
+    private val client = GeminiClient({ gemini.key })
+    @Volatile private var stopped = false
+    private class Pending(val request: String, val question: String)
+    @Volatile private var pending: Pending? = null
+    /** Gemini waits for a yes or no before going on. */
+    val waitingYes: Boolean get() = pending != null
+    val geminiModel: String get() = client.lastModel
 
     var modelId: String
         get() = prefs.getString("model", "") ?: ""
@@ -77,7 +102,9 @@ class Assistant(private val context: Context, private val host: AssistantHost) {
         val request = text.trim()
         if (request.isEmpty()) return
         add(true, request)
+        if (busy && GeminiAgent.isStop(request)) { stop(); return }
         val snap = host.snapshot()
+        if (gemini.active) { askGemini(request, snap); return }
         AssistantBrain.fastPath(request, snap)?.let { cmd -> host.run(cmd); reply(AssistantBrain.describe(cmd, snap)); return }
         val model = activeModel()
         if (model == null) {
@@ -110,12 +137,151 @@ class Assistant(private val context: Context, private val host: AssistantHost) {
         }
     }
 
-    /** First message of an empty chat, so the panel does not reopen on the model list. */
-    fun hello() = add(false, if (activeModel() != null) "Oi! Pergunte ou peça algo." else "Sem modelo baixado entendo só comandos simples, como \"abre o YouTube\".")
+    // ---------------------------------------------------------------- Gemini
+    /** Ends what Gemini is doing after the current action. */
+    fun stop() {
+        stopped = true; pending = null
+        status = "Parando…"; changed()
+    }
 
-    private fun reply(text: String) {
+    private fun askGemini(request: String, snap: RuntimeSnapshot) {
+        if (busy) { reply("Ainda estou trabalhando no pedido anterior. Diga \"stop\" para parar."); return }
+        val p = pending; pending = null
+        var confirmed = ""
+        var task = request
+        if (p != null) {
+            if (GeminiAgent.isNo(request)) { reply("Certo, cancelado."); return }
+            // anything but a yes is a new request
+            if (GeminiAgent.isYes(request)) { confirmed = p.question; task = p.request }
+        }
+        if (confirmed.isEmpty()) {
+            GeminiAgent.quickOpen(request, snap)?.let { host.run(it); reply(AssistantBrain.describe(it, snap)); return }
+            // the keyword parser reads Portuguese; other languages would match apps by accident
+            if (Locale.getDefault().language == "pt") AssistantBrain.fastPath(request, snap)?.let { host.run(it); reply(AssistantBrain.describe(it, snap)); return }
+        }
+        busy = true; stopped = false; status = "Pensando…"; changed()
+        worker.execute {
+            val r = try {
+                val past = synchronized(history) { history.toList() }
+                GeminiAgent(client, GeminiHands()).run(gemini.model, task, past, confirmed)
+            } catch (t: Throwable) {
+                Diagnostics.log("Gemini agent failed: $t")
+                AgentResult("", error = GeminiException.Kind.SERVER)
+            }
+            val wasStopped = stopped
+            busy = false; status = ""
+            if (r.error != null) Diagnostics.log("Gemini: ${r.error}")
+            val text = when {
+                wasStopped -> "Parei."
+                r.error != null -> errorText(r.error!!)
+                r.confirm.isNotEmpty() -> { pending = Pending(task, r.confirm); r.confirm }
+                r.outOfSteps -> "Parei depois de ${GeminiAgent.MAX_STEPS} passos para poupar os pedidos grátis. Peça de novo para continuar."
+                else -> r.say.ifEmpty { "Feito." }
+            }
+            if (r.error == null) synchronized(history) { history += task to r.say.ifEmpty { text }; while (history.size > 4) history.removeAt(0) }
+            reply(text, r.lang.takeIf { r.error == null && !wasStopped && !r.outOfSteps && r.say.isNotEmpty() || r.confirm.isNotEmpty() })
+        }
+    }
+
+    fun errorText(k: GeminiException.Kind): String = when (k) {
+        GeminiException.Kind.KEY -> "O Gemini não aceitou a chave de API. Confira a chave em Configurações 2D > Rede > Assistente Gemini."
+        GeminiException.Kind.QUOTA -> "Os pedidos grátis do Gemini acabaram por agora. Tente de novo em um minuto; se continuar, o limite diário acabou."
+        GeminiException.Kind.NETWORK -> "Sem resposta do Gemini. Confira a internet e tente de novo."
+        GeminiException.Kind.MODEL -> "Nenhum modelo do Gemini aceitou o pedido. Escolha outro modelo nas configurações."
+        GeminiException.Kind.BLOCKED -> "O Gemini não respondeu a este pedido. Tente dizer de outro jeito."
+        GeminiException.Kind.SERVER -> "O Gemini está com problemas agora. Tente de novo daqui a pouco."
+    }
+
+    /** Gemini's eyes and hands in the launcher. Lives on [worker]; windows are touched on the GL thread. */
+    private inner class GeminiHands : AgentHost {
+        private var target: SpatialWindow? = null
+        private var tappedAt = 0L
+
+        private fun <T> gl(task: () -> T): T {
+            val f = java.util.concurrent.FutureTask(task)
+            host.onGl { f.run() }
+            return f.get(10, java.util.concurrent.TimeUnit.SECONDS)
+        }
+
+        override fun snapshot() = gl { host.snapshot() }
+        override fun look(): AgentView? {
+            status = "Olhando a janela…"; changed()
+            var url = ""; var title = ""
+            var shot = shoot { t, u -> title = t; url = u }
+            // loaded but not painted yet: a few more tries before spending a request on it
+            var tries = 0
+            while (shot != null && WindowShot.blank(shot) && tries++ < 6 && !stopped) { sleep(1000); shot = shoot { t, u -> title = t; url = u } ?: shot }
+            status = "Pensando…"; changed()
+            return shot?.let { AgentView(title, url, WindowShot.jpeg(it)) }
+        }
+        private fun shoot(about: (title: String, url: String) -> Unit): android.graphics.Bitmap? = gl {
+            target = host.frontWindow()
+            target?.let { w ->
+                val tab = (w as? com.hyperxr.browser.BrowserWindow)?.active
+                about(tab?.title.orEmpty().ifEmpty { w.title }, tab?.url.orEmpty())
+                runCatching { WindowShot.take(w.screen) }.onFailure { Diagnostics.log("Window shot failed: $it") }.getOrNull()
+            }
+        }
+        override fun launcher(cmd: VoiceCommand) = host.run(cmd)
+        override fun act(a: WindowAction): Boolean {
+            status = "Fazendo…"; changed()
+            if ((a is WindowAction.Type || a is WindowAction.Clear) && tappedAt > 0) {
+                val end = System.currentTimeMillis() + FIELD_MS
+                while (!stopped && System.currentTimeMillis() < end && target?.fieldReady(tappedAt) == false) Thread.sleep(50)
+                tappedAt = 0
+            }
+            return gl {
+                val w = target?.takeIf { host.isOpen(it) }
+                if (a is WindowAction.OpenUrl) { host.openPage(a.url, w); return@gl true }
+                if (a is WindowAction.Wait) return@gl true
+                if (w == null) return@gl false
+                when (a) {
+                    is WindowAction.Tap -> {
+                        val x = a.x * (w.screen.widthPx - 1); val y = a.y * (w.screen.heightPx - 1)
+                        val t = android.os.SystemClock.uptimeMillis()
+                        tappedAt = t
+                        w.injectTouch(android.view.MotionEvent.ACTION_DOWN, x, y, t, t)
+                        w.injectTouch(android.view.MotionEvent.ACTION_UP, x, y, t, t + 60)
+                    }
+                    is WindowAction.Type -> w.typeText(a.text)
+                    is WindowAction.Scroll -> w.scroll(w.screen.heightPx * if (a.down) 0.7f else -0.7f)
+                    WindowAction.Clear -> repeat(80) { w.sendKey(android.view.KeyEvent.KEYCODE_DEL) }
+                    WindowAction.Enter -> w.sendKey(android.view.KeyEvent.KEYCODE_ENTER)
+                    WindowAction.Back -> w.back()
+                    is WindowAction.OpenUrl, WindowAction.Wait -> Unit
+                }
+                true
+            }
+        }
+        override fun sleep(ms: Long) {
+            val end = System.currentTimeMillis() + ms
+            while (!stopped && System.currentTimeMillis() < end) Thread.sleep(50)
+        }
+        override fun settle(expectWindow: Boolean) {
+            status = "Esperando a janela…"; changed()
+            sleep(GeminiAgent.SETTLE_MS)
+            val end = System.currentTimeMillis() + LOAD_MS
+            while (!stopped && System.currentTimeMillis() < end) {
+                val ready = gl {
+                    val w = host.frontWindow()
+                    val tab = (w as? com.hyperxr.browser.BrowserWindow)?.active
+                    if (w == null) !expectWindow else w.screen.hasFrame && (tab == null || (tab.progress >= 100 && tab.url != "about:blank" && w.status?.startsWith("Carregando") != true))
+                }
+                if (ready) { sleep(700); return }
+                sleep(400)
+            }
+        }
+        override fun cancelled() = stopped
+        override fun progress(text: String) = add(false, text)
+    }
+
+    /** First message of an empty chat, so the panel does not reopen on the model list. */
+    fun hello() = add(false, if (gemini.active || activeModel() != null) "Oi! Pergunte ou peça algo." else "Sem modelo baixado entendo só comandos simples, como \"abre o YouTube\".")
+
+    /** [lang]: the language Gemini answered in; null for HyperMagic's own texts. */
+    private fun reply(text: String, lang: String? = null) {
         add(false, text)
-        if (speak) say(text)
+        if (speak) say(com.hyperxr.i18n.I18n.t(text), lang?.ifEmpty { null }?.let { Locale.forLanguageTag(it) } ?: Locale("pt", "BR").takeIf { com.hyperxr.i18n.I18n.language == "pt" } ?: Locale(com.hyperxr.i18n.I18n.language))
     }
 
     private fun engine(m: AssistantModel): LlmInference {
@@ -191,16 +357,19 @@ class Assistant(private val context: Context, private val host: AssistantHost) {
     }
 
     // ---------------------------------------------------------------- spoken replies
-    private fun say(text: String) {
+    private fun say(text: String, locale: Locale) {
+        fun speakIt(t: android.speech.tts.TextToSpeech) {
+            // a phone without this voice keeps the one it has
+            if (t.isLanguageAvailable(locale) >= android.speech.tts.TextToSpeech.LANG_AVAILABLE) t.language = locale
+            t.speak(text, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "hx")
+        }
         val t = tts
-        if (t == null) {
-            tts = android.speech.tts.TextToSpeech(context) { ok ->
-                if (ok == android.speech.tts.TextToSpeech.SUCCESS) { tts?.language = Locale("pt", "BR"); tts?.speak(text, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "hx") }
-            }
-        } else t.speak(text, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "hx")
+        if (t == null) tts = android.speech.tts.TextToSpeech(context) { ok -> if (ok == android.speech.tts.TextToSpeech.SUCCESS) tts?.let { speakIt(it) } }
+        else speakIt(t)
     }
 
     fun release() {
+        stopped = true
         unload()
         tts?.shutdown(); tts = null
         worker.shutdown()

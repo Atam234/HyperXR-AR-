@@ -226,8 +226,11 @@ class BrowserWindow(
             override fun onExternalResponse(session: GeckoSession, response: WebResponse) = download(response)
         }
         s.textInput.setDelegate(object : GeckoSession.TextInputDelegate {
-            override fun showSoftInput(session: GeckoSession) { inputConnection = null; onKeyboardRequest?.invoke() }
-            override fun restartInput(session: GeckoSession, reason: Int) { inputConnection = null }
+            override fun showSoftInput(session: GeckoSession) { inputConnection = null; keyboardAskedAt = android.os.SystemClock.uptimeMillis(); onKeyboardRequest?.invoke() }
+            override fun restartInput(session: GeckoSession, reason: Int) {
+                inputConnection = null
+                if (reason == GeckoSession.TextInputDelegate.RESTART_REASON_FOCUS) fieldFocusedAt = android.os.SystemClock.uptimeMillis()
+            }
         })
         s.permissionDelegate = object : GeckoSession.PermissionDelegate {
             override fun onContentPermissionRequest(session: GeckoSession, perm: GeckoSession.PermissionDelegate.ContentPermission): GeckoResult<Int> {
@@ -320,6 +323,13 @@ class BrowserWindow(
             ev.recycle()
         }
     }
+
+    /** When a text field last took the focus, and when the page last asked for the keyboard (just before it). */
+    @Volatile private var fieldFocusedAt = 0L
+    @Volatile private var keyboardAskedAt = 0L
+    /** Text sent before this is lost. A field that already had the focus only asks for the keyboard. */
+    override fun fieldReady(tapMs: Long) = fieldFocusedAt >= tapMs ||
+        (keyboardAskedAt >= tapMs && android.os.SystemClock.uptimeMillis() - keyboardAskedAt > 1500)
 
     private fun connection(): InputConnection? {
         inputConnection?.let { return it }

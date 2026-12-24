@@ -417,6 +417,68 @@ fun NetworkSection(a: MainActivity) {
         ToggleRow("Apps web em modo desktop", s.webAppsDesktopMode, "Igual ao \"site para computador\" dos navegadores") { v -> a.update { it.copy(network = it.network.copy(webAppsDesktopMode = v)) } }
         Note("Pacotes .hyperx só acessam a rede com a permissão 'network' e apenas hosts HTTPS declarados no manifesto.")
     }
+    GeminiCard(a)
+}
+
+/** The user's own Gemini key, the model and the speech language of the assistant. */
+@Composable
+private fun GeminiCard(a: MainActivity) {
+    val g = remember { com.hyperxr.assistant.GeminiSettings(a) }
+    var hasKey by remember { mutableStateOf(g.hasKey) }
+    var typed by remember { mutableStateOf("") }
+    var on by remember { mutableStateOf(g.enabled) }
+    var model by remember { mutableStateOf(g.model) }
+    var speech by remember { mutableStateOf(g.speechLanguage) }
+    var found by remember { mutableStateOf<List<String>>(emptyList()) }
+    var result by remember { mutableStateOf("") }
+    var testing by remember { mutableStateOf(false) }
+    val builtIn = com.hyperxr.assistant.GeminiClient.MODELS
+
+    fun test() {
+        testing = true; result = "Testando…"
+        Thread {
+            var ids = emptyList<String>()
+            val text = try {
+                ids = com.hyperxr.assistant.GeminiClient({ g.key }).models()
+                "Chave aceita. Modelos disponíveis: ${ids.size}"
+            } catch (e: com.hyperxr.assistant.GeminiException) {
+                if (e.kind == com.hyperxr.assistant.GeminiException.Kind.KEY) "O Gemini não aceitou esta chave." else "Sem resposta do Gemini. Confira a internet e tente de novo."
+            }
+            a.runOnUiThread { found = ids; result = text; testing = false }
+        }.start()
+    }
+
+    SectionCard("Assistente Gemini", "Fale ou digite um pedido no XR (botão Voz ou app Assistente) e o Gemini abre páginas, toca e digita por você.") {
+        if (hasKey) {
+            ToggleRow("Usar o Gemini", on) { v -> on = v; g.enabled = v }
+            val names = builtIn.map { it.id } + found.filter { id -> builtIn.none { it.id == id } }
+            val all = if (model.isEmpty() || model in names) names else names + model
+            ChoiceRow("Modelo", all, model.ifEmpty { builtIn[0].id }, { id -> builtIn.firstOrNull { it.id == id }?.label ?: id }) { v -> model = v; g.model = v }
+            builtIn.firstOrNull { it.id == model.ifEmpty { builtIn[0].id } }?.let { Note(it.note) }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { test() }, enabled = !testing) { Text("Testar a chave") }
+                OutlinedButton(onClick = { g.key = ""; hasKey = false; found = emptyList(); result = "" }) { Text("Apagar a chave") }
+            }
+        } else {
+            androidx.compose.material3.OutlinedTextField(typed, { typed = it }, Modifier.fillMaxWidth(), singleLine = true,
+                label = { Text("Chave de API do Gemini") }, visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = {
+                    result = try { g.key = typed; typed = ""; hasKey = g.hasKey; "" } catch (t: Throwable) { "Este celular não conseguiu guardar a chave." }
+                    if (hasKey) test()
+                }, enabled = typed.isNotBlank()) { Text("Salvar") }
+                OutlinedButton(onClick = {
+                    runCatching { a.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://aistudio.google.com/apikey"))) }
+                }) { Text("Criar chave grátis") }
+            }
+        }
+        if (result.isNotEmpty()) Note(result, HxColors.text)
+        ChoiceRow("Idioma da fala", listOf("", "fil-PH", "en-US", "pt-BR", "es-ES", "ru-RU"), speech, { c ->
+            when (c) { "" -> "Idioma do celular"; "fil-PH" -> "Filipino (Tagalog)"; "en-US" -> "English"; "pt-BR" -> "Português"; "es-ES" -> "Español"; else -> "Русский" }
+        }) { v -> speech = v; g.speechLanguage = v }
+        Note("A cada passo, uma foto da janela da frente e o seu pedido vão para o Google. No plano grátis o Google pode usar esses dados para melhorar os produtos: não use com senhas, banco ou conversas privadas abertos na janela.")
+        Note("Para não pagar nada, crie a chave num projeto do Google sem faturamento.")
+    }
 }
 
 /** Theme of the XR panels: one card per style with its colours, tap to choose. */

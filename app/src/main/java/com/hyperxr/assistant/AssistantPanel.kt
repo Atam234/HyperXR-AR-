@@ -21,9 +21,11 @@ class AssistantPanel(
     override fun draw(c: PanelCanvas) {
         val model = a.activeModel()
         val dl = a.downloading
-        if (showModels || (model == null && a.messages.isEmpty())) { drawModels(c, model, dl); return }
+        val gemini = a.gemini.active
+        if (showModels || (model == null && !gemini && a.messages.isEmpty())) { drawModels(c, model, dl); return }
 
-        c.label(model?.let { "IA no celular: ${it.label}" } ?: "Sem modelo: só comandos simples", c.pad, c.y, 22f, XrTheme.textDim)
+        if (gemini) c.label("Gemini: " + a.geminiModel.ifEmpty { "online" }, c.pad, c.y, 22f, XrTheme.textDim)
+        else c.label(model?.let { "IA no celular: ${it.label}" } ?: "Sem modelo: só comandos simples", c.pad, c.y, 22f, XrTheme.textDim)
         c.button("models", "Modelo e voz", c.w - c.pad - 260f, c.y - 8f, 260f, 56f) { showModels = true }
         c.y += 64f
         // conversation, newest at the bottom; older messages scroll off the top
@@ -44,6 +46,12 @@ class AssistantPanel(
         if (editor.active) {
             c.label(editor.text + "|", c.pad, c.h - 116f, 28f, XrTheme.text, maxWidth = c.w - 2 * c.pad - 260f)
             c.button("send", "Enviar", c.w - c.pad - 240f, c.h - 110f, 240f, 80f, accent = true) { closeKeyboard(); val t = editor.text; editor.cancel(); a.ask(t) }
+        } else if (a.busy && gemini) {
+            c.button("stop", "Parar", c.pad, c.h - 110f, c.w - 2 * c.pad, 80f, accent = true) { a.stop() }
+        } else if (a.waitingYes) {
+            val bw = (c.w - 2 * c.pad - 20f) / 2
+            c.button("yes", "Sim", c.pad, c.h - 110f, bw, 80f, accent = true) { a.ask("sim") }
+            c.button("no", "Não", c.pad + bw + 20f, c.h - 110f, bw, 80f) { a.ask("não") }
         } else {
             val bw = (c.w - 2 * c.pad - 20f) / 2
             c.button("talk", "Falar", c.pad, c.h - 110f, bw, 80f, accent = true, enabled = !a.busy) { listen() }
@@ -72,6 +80,8 @@ class AssistantPanel(
             }
             c.y = y + 100f
         }
+        c.paragraph(if (a.gemini.hasKey) "O Gemini usa a internet e vê a janela da frente." else "Para o Gemini, que também abre páginas, toca e digita por você: Configurações 2D > Rede > Assistente Gemini.", 24f)
+        if (a.gemini.hasKey) c.toggle("gemini", "Usar o Gemini", a.gemini.enabled) { a.gemini.enabled = it }
         c.toggle("speak", "Ler as respostas em voz alta", a.speak) { a.speak = it }
         c.toggle("gpu", "Usar a GPU (mais rápido, disputa com o VR)", a.useGpu) { a.useGpu = it }
         c.paragraph("Modelos Qwen 2.5 (Alibaba, licença Apache 2.0) no formato MediaPipe, baixados do Hugging Face (litert-community).", 20f)
