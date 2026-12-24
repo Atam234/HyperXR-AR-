@@ -33,6 +33,11 @@ class Hands(private val context: Context, private val head: Head, private val on
     /** An open hand on its way to take hold of the window, 0 to 1. */
     @Volatile var grip = 0f; private set
     @Volatile var costMs = 0f; private set
+    /** For the report: looks, looks that found a hand, signs read, and what went wrong. */
+    @Volatile var looks = 0; private set
+    @Volatile var found = 0; private set
+    @Volatile var signs = 0; private set
+    @Volatile var problem = ""; private set
 
     /** Test builds: rest (ms) between looks on the slow emulator; negative = no looks at all. */
     @Volatile var rest = 0L
@@ -61,12 +66,13 @@ class Hands(private val context: Context, private val head: Head, private val on
         if (failed || busy || rest < 0 || SystemClock.uptimeMillis() < nextAt) return
         busy = true
         val w = img.width; val h = img.height
-        copy(img, w, h)
+        // one bad picture must not end it: without this, no hand was ever looked for again
+        try { copy(img, w, h) } catch (t: Throwable) { problem = "picture ${w}x$h ${img.planes.map { "${it.rowStride}/${it.pixelStride}/${it.buffer.limit()}" }}: $t"; Log.w("ClearHands", problem); nextAt = SystemClock.uptimeMillis() + 500; busy = false; return }
         if (!head.at(takenAt, at)) at.identity()
         if (!handler.post { try { look(w, h, tan) } catch (t: Throwable) { fail(t) } finally { busy = false } }) busy = false
     }
 
-    private fun fail(t: Throwable) { Log.w("ClearHands", t); failed = true; clear(); onFail() }
+    private fun fail(t: Throwable) { Log.w("ClearHands", t); problem = "hands: $t"; failed = true; clear(); onFail() }
     private fun clear() { palm = null; grip = 0f; seen = false; sign = Sign.NONE; head.ignore(null) }
 
     /** The camera stopped: nothing is held any more. */
@@ -78,11 +84,12 @@ class Hands(private val context: Context, private val head: Head, private val on
         if (bytes.size != w * h * 3) { bytes = ByteArray(w * h * 3); rgb = ByteBuffer.allocateDirect(w * h * 3) }
         val turned = head.rotation == Surface.ROTATION_270
         val (yp, up, vp) = img.planes
+        val cl = minOf(up.buffer.limit(), vp.buffer.limit()) - 1; val yl = yp.buffer.limit() - 1
         val yb = yp.buffer; val ub = up.buffer; val vb = vp.buffer
         for (y in 0 until h) for (x in 0 until w) {
-            val l = yb.get(y * yp.rowStride + x * yp.pixelStride).toInt() and 255
-            val c = (y shr 1) * up.rowStride + (x shr 1) * up.pixelStride
-            val u = (ub.get(c).toInt() and 255) - 128; val v = (vb.get((y shr 1) * vp.rowStride + (x shr 1) * vp.pixelStride).toInt() and 255) - 128
+            val l = yb.get(minOf(y * yp.rowStride + x * yp.pixelStride, yl)).toInt() and 255
+            val c = minOf((y shr 1) * up.rowStride + (x shr 1) * up.pixelStride, cl)
+            val u = (ub.get(c).toInt() and 255) - 128; val v = (vb.get(minOf((y shr 1) * vp.rowStride + (x shr 1) * vp.pixelStride, cl)).toInt() and 255) - 128
             val o = (if (turned) (h - 1 - y) * w + w - 1 - x else y * w + x) * 3
             bytes[o] = (l + (359 * v shr 8)).coerceIn(0, 255).toByte()
             bytes[o + 1] = (l - (88 * u + 183 * v shr 8)).coerceIn(0, 255).toByte()
@@ -144,6 +151,7 @@ class Hands(private val context: Context, private val head: Head, private val on
             head.ignore((0..20).let { i -> floatArrayOf(i.minOf { p[it * 2] } - 0.05f, i.minOf { p[it * 2 + 1] } - 0.05f, i.maxOf { p[it * 2] } + 0.05f, i.maxOf { p[it * 2 + 1] } + 0.05f) })
         }
         val before = sign; sign = s
+        looks++; if (p != null) found++; if (s != Sign.NONE && s != Sign.OTHER) signs++
         if (before != s) onChange()
         if (logic.update(s, dt, sure, x, y)) onPress()
         if (logic.scroll != 0) onScroll(logic.scroll > 0)

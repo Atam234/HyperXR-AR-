@@ -26,6 +26,10 @@ class MainActivity : Activity() {
     private lateinit var prefs: Prefs
     private var start: Intent? = null
 
+    private var report: TextView? = null
+    /** What happened in the AR view the last time. */
+    override fun onResume() { super.onResume(); report?.text = if (prefs.report.isEmpty()) "" else "Last time in AR\n" + prefs.report }
+
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         prefs = Prefs(this)
@@ -49,7 +53,7 @@ class MainActivity : Activity() {
         button("Play a video from this phone", false) {
             startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("video/*").addCategory(Intent.CATEGORY_OPENABLE), PICK)
         }
-        text("Press Start AR, then put the phone in the headset with its back camera uncovered.\n\nLook at a button, then press the button of your Bluetooth headset, or show 👍 to the camera.\n\nPress the headset's button twice for the next video, if your headset has that.\n\nYouTube, TikTok and other pages: ☝ one finger is next or down, ✌ two fingers is back or up. Keep the sign up to go on.\n\nTo move the window, show the inside of your open hand 🖐 and hold it still for a second. Move your hand, then lower it: the window stays there.", 15f, DIM, 14)
+        text("Press Start AR and put the phone in the headset.\n\nPRESS: look at a button, then tap the side of the headset once with a finger. The volume up key and the button of Bluetooth earphones press too.\n\nWith the back camera uncovered, your hand works as well: 👍 press, ☝ next video or down, ✌ back or up, 🖐 inside of the hand held still: move the window.", 15f, DIM, 14)
 
         text("Headset", 18f, top = 28)
         val now = ViewerCatalog.byId(prefs.viewer) ?: ViewerCatalog.all.first()
@@ -72,6 +76,7 @@ class MainActivity : Activity() {
             })
         }, LinearLayout.LayoutParams(-1, dp(44)))
         button("Privacy", false, 16) { AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert).setTitle("Privacy").setMessage(PRIVACY).setPositiveButton("Close", null).show() }
+        report = text("", 13f, DIM, 16)
         text("Free software, GPL-3.0: github.com/Atam234/HyperXR-AR-", 13f, DIM, 16)
 
         val scroll = ScrollView(this).apply { addView(col); setBackgroundColor(Color.rgb(14, 20, 32)) }

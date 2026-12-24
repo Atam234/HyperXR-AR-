@@ -124,6 +124,35 @@ class ClearTest {
         val o = Headset.Once(); assertTrue(o.ok(1000)); assertFalse(o.ok(1100)); assertTrue(o.ok(1400))
     }
 
+    /** Taps found in [ms] of acceleration [f] (added to gravity), read [hz] times a second with a little noise. */
+    private fun taps(hz: Int, ms: Int, f: (Float) -> Float): Int {
+        val k = KnockFinder(); val r = java.util.Random(1); var n = 0
+        for (i in 0 until ms * hz / 1000) { val t = i * 1000f / hz
+            if (k.update(f(t) * 0.5f + r.nextGaussian().toFloat() * 0.05f, 9.8f + r.nextGaussian().toFloat() * 0.05f, f(t) * 0.85f, (t * 1e6f).toLong() + 1)) n++ }
+        return n
+    }
+    /** A plastic box struck at [at] ms: it rings and is still again within some hundredths of a second. */
+    private fun strike(t: Float, at: Float, size: Float) = if (t < at) 0f else size * kotlin.math.exp(-(t - at) / 14f) * kotlin.math.cos((t - at) * 0.22f)
+
+    @Test fun aTapOnTheHeadsetPressesOnce() {
+        for (hz in listOf(50, 100, 200)) for (size in listOf(5f, 10f, 20f)) {
+            // wherever the tap falls between two readings
+            val got = (0..19).map { p -> taps(hz, 3000) { strike(it, 1003f + p, size) + strike(it, 1803f + p, size) } }
+            println("taps, $hz Hz, $size m/s2: ${got.sum()} of 40")
+            assertTrue(got.all { it <= 2 })
+            assertTrue("$hz Hz, $size: $got", got.sum() >= when { size < 10f -> 24; hz == 50 -> 38; else -> 40 })
+        }
+    }
+
+    @Test fun movingTheHeadIsNotATap() {
+        for (hz in listOf(50, 100, 200)) {
+            for (period in listOf(300f, 500f, 900f)) assertEquals("turning, $hz Hz, $period", 0, taps(hz, 6000) { if (it < 1000) 0f else 3f * kotlin.math.sin((it - 1000) / period * 6.283f) })
+            // handling the headset: many jolts, one after the other
+            assertEquals("handling, $hz Hz", 0, taps(hz, 3000) { t -> (0..18).sumOf { strike(t, 1000f + it * 95f, 6f).toDouble() }.toFloat() })
+            assertEquals("loud sound, $hz Hz", 0, taps(hz, 3000) { 0.4f * kotlin.math.sin(it * 0.9f) })
+        }
+    }
+
     @Test fun aSureSignPressesAtOnce() {
         val l = SignLogic(); assertTrue(l.update(Sign.LIKE, 0f, true)); assertFalse(l.update(Sign.LIKE, 200f, true))
     }

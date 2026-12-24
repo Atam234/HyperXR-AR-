@@ -10,6 +10,7 @@ class Prefs(c: Context) {
     var eyes: Float get() = p.getFloat("eyes", 63f); set(v) = p.edit().putFloat("eyes", v).apply()
     /** Size of the windows, 1 = normal. */
     var size: Float get() = p.getFloat("size", 1f); set(v) = p.edit().putFloat("size", v.coerceIn(0.7f, 1.4f)).apply()
+    var report: String get() = p.getString("report", "")!!; set(v) = p.edit().putString("report", v).apply()
     var asked: Boolean get() = p.getBoolean("asked", false); set(v) = p.edit().putBoolean("asked", v).apply()
     /** Videos the user picked: "uri\ttitle", newest first. */
     var videos: List<Pair<String, String>>
