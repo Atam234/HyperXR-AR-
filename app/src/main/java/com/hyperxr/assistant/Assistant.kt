@@ -105,12 +105,19 @@ class Assistant(private val context: Context, private val host: AssistantHost) {
         if (busy && GeminiAgent.isStop(request)) { stop(); return }
         val snap = host.snapshot()
         if (gemini.active) { askGemini(request, snap); return }
+        if (busy) { reply("Ainda estou trabalhando no pedido anterior. Diga \"stop\" para parar."); return }
+        askLocal(request, snap)
+    }
+
+    /** Works with no key, account or download: plain rules, then the on-phone model when there is one. */
+    private fun askLocal(request: String, snap: RuntimeSnapshot) {
+        PageCommands.parse(request, snap, frontUrl())?.let { runLocal(it, snap); return }
         AssistantBrain.fastPath(request, snap)?.let { cmd -> host.run(cmd); reply(AssistantBrain.describe(cmd, snap)); return }
         val model = activeModel()
         if (model == null) {
             val rule = AssistantBrain.rules(request, snap)
             if (rule != null) { host.run(rule); reply(AssistantBrain.describe(rule, snap)) }
-            else reply("Para entender perguntas e pedidos livres, baixe um modelo de IA no painel Assistente (uma vez; depois funciona sem internet).")
+            else reply(NOT_UNDERSTOOD)
             return
         }
         if (busy) { reply("Ainda estou pensando na pergunta anterior."); return }
@@ -137,6 +144,92 @@ class Assistant(private val context: Context, private val host: AssistantHost) {
         }
     }
 
+    // ---------------------------------------------------------------- commands without AI
+    /** Address of the page in front. GL thread. */
+    private fun frontUrl(): String = (host.frontWindow() as? com.hyperxr.browser.BrowserWindow)?.active?.url.orEmpty()
+
+    private fun runLocal(steps: List<LocalStep>, snap: RuntimeSnapshot) {
+        // the plain ones need no waiting
+        (steps.singleOrNull() as? LocalStep.Launcher)?.let { host.run(it.cmd); reply(AssistantBrain.describe(it.cmd, snap)); return }
+        busy = true; stopped = false; status = "Fazendo…"; changed()
+        worker.execute {
+            val text = try { LocalHands().run(steps, snap) } catch (t: Throwable) { Diagnostics.log("Voice command failed: $t"); "Algo deu errado. Tente de novo." }
+            val said = if (stopped) "Parei." else text
+            busy = false; status = ""
+            reply(said)
+        }
+    }
+
+    private inner class LocalHands {
+        private val hands = GeminiHands()
+        /** Something was opened just before, so its page may still be building itself. */
+        private var fresh = false
+
+        fun run(steps: List<LocalStep>, snap: RuntimeSnapshot): String {
+            var said = "Feito."
+            for ((i, s) in steps.withIndex()) {
+                if (stopped) return said
+                val more = i < steps.lastIndex
+                hands.aim()
+                when (s) {
+                    is LocalStep.Launcher -> { host.run(s.cmd); said = AssistantBrain.describe(s.cmd, snap); if (more) pageReady() }
+                    is LocalStep.Page -> { hands.act(WindowAction.OpenUrl(s.url)); said = "Abrindo ${s.what}."; if (more) pageReady() }
+                    is LocalStep.Window -> {
+                        if (!hands.act(s.action)) return NO_PAGE
+                        if (s.action is WindowAction.Back) fresh = true
+                        said = "Feito."
+                        if (more) hands.sleep(600)
+                    }
+                    is LocalStep.TypeText -> {
+                        val at = find(org.json.JSONObject().put("op", "field")) ?: return if (hands.hasPage()) "Não achei um campo de texto nesta página." else NO_PAGE
+                        if (!at.optBoolean("focused")) { tap(at); hands.sleep(700) }
+                        if (!hands.act(WindowAction.Type(s.text))) return NO_PAGE
+                        said = "Digitei \"${s.text}\"."
+                        if (more) hands.sleep(700)
+                    }
+                    is LocalStep.Media -> {
+                        find(org.json.JSONObject().put("op", if (s.play) "resume" else "pause")) ?: return if (hands.hasPage()) "Não achei um vídeo nesta página." else NO_PAGE
+                        said = if (s.play) "Reproduzindo." else "Pausado."
+                    }
+                    is LocalStep.PressNth -> {
+                        val at = find(org.json.JSONObject().put("op", "nth").put("kind", s.kind).put("n", s.n)) ?: return if (hands.hasPage()) "Não achei isso nesta página." else NO_PAGE
+                        tap(at); said = "Toquei em \"${at.optString("name")}\"."
+                        if (more) pageReady()
+                    }
+                    is LocalStep.Press -> {
+                        val at = find(org.json.JSONObject().put("op", "press").put("label", s.label), if (s.orSearch) 1500 else 5000)
+                        if (at != null) { tap(at); said = "Toquei em \"${at.optString("name")}\"."; if (more) pageReady() }
+                        else if (s.orSearch) { hands.act(WindowAction.OpenUrl(com.hyperxr.browser.UrlInput.resolve(s.label))); said = "Pesquisando \"${s.label}\"."; if (more) pageReady() }
+                        else return if (hands.hasPage()) "Não achei \"${s.label}\" nesta página." else NO_PAGE
+                    }
+                }
+            }
+            return said
+        }
+
+        private fun pageReady() { hands.settle(true); fresh = true; status = "Fazendo…"; changed() }
+        private fun tap(at: org.json.JSONObject) { hands.act(WindowAction.Tap(at.optDouble("x").toFloat().coerceIn(0f, 1f), at.optDouble("y").toFloat().coerceIn(0f, 1f))) }
+
+        /** Asks the page until it has what was named: pages go on building after they have loaded. */
+        private fun find(q: org.json.JSONObject, patienceMs: Long = 5000): org.json.JSONObject? {
+            var end = System.currentTimeMillis() + if (fresh) 20_000 else patienceMs
+            // a page still loading gets its time from when it is there
+            val last = System.currentTimeMillis() + if (fresh) LOAD_MS + 20_000 else patienceMs
+            while (!stopped) {
+                hands.aim()
+                if (!hands.hasPage()) { if (!fresh || System.currentTimeMillis() > end) return null }
+                else {
+                    val r = hands.page(q)
+                    if (r != null && (r.has("x") || r.optBoolean("focused") || r.optBoolean("ok"))) { fresh = false; return r }
+                    if (fresh && r?.optBoolean("ready") != true) end = minOf(last, System.currentTimeMillis() + 20_000)
+                }
+                if (System.currentTimeMillis() > end) return null
+                hands.sleep(500)
+            }
+            return null
+        }
+    }
+
     // ---------------------------------------------------------------- Gemini
     /** Ends what Gemini is doing after the current action. */
     fun stop() {
@@ -159,9 +252,10 @@ class Assistant(private val context: Context, private val host: AssistantHost) {
         }
         busy = true; stopped = false; status = "Pensando…"; changed()
         worker.execute {
+            val hands = GeminiHands()
             val r = try {
                 val past = synchronized(history) { history.toList() }
-                GeminiAgent(client, GeminiHands()).run(gemini.model, task, past, confirmed)
+                GeminiAgent(client, hands).run(gemini.model, task, past, confirmed)
             } catch (t: Throwable) {
                 Diagnostics.log("Gemini agent failed: $t")
                 AgentResult("", error = GeminiException.Kind.SERVER)
@@ -169,6 +263,16 @@ class Assistant(private val context: Context, private val host: AssistantHost) {
             val wasStopped = stopped
             busy = false; status = ""
             if (r.error != null) Diagnostics.log("Gemini: ${r.error}")
+            if (r.error == GeminiException.Kind.KEY) gemini.refused = true
+            // Gemini cannot answer: the phone's own commands do what they can
+            if (r.error != null && !wasStopped && !hands.acted && confirmed.isEmpty()) {
+                host.onGl {
+                    val now = host.snapshot()
+                    val steps = PageCommands.parse(task, now, frontUrl())
+                    if (steps != null) runLocal(steps, now) else reply(errorText(r.error!!))
+                }
+                return@execute
+            }
             val text = when {
                 wasStopped -> "Parei."
                 r.error != null -> errorText(r.error!!)
@@ -180,6 +284,9 @@ class Assistant(private val context: Context, private val host: AssistantHost) {
             reply(text, r.lang.takeIf { r.error == null && !wasStopped && !r.outOfSteps && r.say.isNotEmpty() || r.confirm.isNotEmpty() })
         }
     }
+
+    private val NO_PAGE = "Abra uma página primeiro, por exemplo: \"Open YouTube\"."
+    private val NOT_UNDERSTOOD = "Tente assim: \"Open YouTube\", \"Search for SpongeBob\", \"Click the first video\", \"Scroll down\"."
 
     fun errorText(k: GeminiException.Kind): String = when (k) {
         GeminiException.Kind.KEY -> "O Gemini não aceitou a chave de API. Confira a chave em Configurações 2D > Rede > Assistente Gemini."
@@ -194,11 +301,24 @@ class Assistant(private val context: Context, private val host: AssistantHost) {
     private inner class GeminiHands : AgentHost {
         private var target: SpatialWindow? = null
         private var tappedAt = 0L
+        /** Something was already done for this request. */
+        var acted = false; private set
+
+        /** Later calls go to the window in front now. */
+        fun aim() = gl { target = host.frontWindow() }
+        fun hasPage() = target?.hasPage == true
+        fun page(q: org.json.JSONObject): org.json.JSONObject? {
+            val w = target ?: return null
+            val f = java.util.concurrent.CompletableFuture<org.json.JSONObject?>()
+            w.findOnPage(q) { f.complete(it) }
+            return try { f.get(4, java.util.concurrent.TimeUnit.SECONDS) } catch (_: java.util.concurrent.TimeoutException) { null }
+        }
 
         private fun <T> gl(task: () -> T): T {
             val f = java.util.concurrent.FutureTask(task)
             host.onGl { f.run() }
-            return f.get(10, java.util.concurrent.TimeUnit.SECONDS)
+            // opening the browser the first time can hold the frames for long on a slow phone
+            return f.get(40, java.util.concurrent.TimeUnit.SECONDS)
         }
 
         override fun snapshot() = gl { host.snapshot() }
@@ -220,9 +340,9 @@ class Assistant(private val context: Context, private val host: AssistantHost) {
                 runCatching { WindowShot.take(w.screen) }.onFailure { Diagnostics.log("Window shot failed: $it") }.getOrNull()
             }
         }
-        override fun launcher(cmd: VoiceCommand) = host.run(cmd)
+        override fun launcher(cmd: VoiceCommand) { acted = true; host.run(cmd) }
         override fun act(a: WindowAction): Boolean {
-            status = "Fazendo…"; changed()
+            acted = true; status = "Fazendo…"; changed()
             if ((a is WindowAction.Type || a is WindowAction.Clear) && tappedAt > 0) {
                 val end = System.currentTimeMillis() + FIELD_MS
                 while (!stopped && System.currentTimeMillis() < end && target?.fieldReady(tappedAt) == false) Thread.sleep(50)
@@ -274,7 +394,7 @@ class Assistant(private val context: Context, private val host: AssistantHost) {
     }
 
     /** First message of an empty chat, so the panel does not reopen on the model list. */
-    fun hello() = add(false, if (gemini.active || activeModel() != null) "Oi! Pergunte ou peça algo." else "Sem modelo baixado entendo só comandos simples, como \"abre o YouTube\".")
+    fun hello() = add(false, if (gemini.active || activeModel() != null) "Oi! Pergunte ou peça algo." else NOT_UNDERSTOOD)
 
     /** [lang]: the language Gemini answered in; null for HyperMagic's own texts. */
     private fun reply(text: String, lang: String? = null) {

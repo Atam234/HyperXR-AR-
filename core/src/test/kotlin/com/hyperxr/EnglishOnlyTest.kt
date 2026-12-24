@@ -67,7 +67,7 @@ class EnglishOnlyTest {
         return out
     }
 
-    private val skipFiles = setOf("VoiceCommands.kt", "AssistantBrain.kt", "GeminiAgent.kt")
+    private val skipFiles = setOf("VoiceCommands.kt", "AssistantBrain.kt", "GeminiAgent.kt", "PageCommands.kt")
     /** Not shown: logs, patterns and texts compared with what was heard or read. */
     private val skipLine = Regex("""Diagnostics\.log|Log\.[dewiv]\(|Regex\(|\.contains\(|startsWith\(|require\(|check\(|error\("""")
     private val word = Regex("[A-Za-zÀ-ÿ]{2,}")

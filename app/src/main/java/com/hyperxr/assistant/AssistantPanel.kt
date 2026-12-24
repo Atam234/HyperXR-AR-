@@ -22,10 +22,10 @@ class AssistantPanel(
         val model = a.activeModel()
         val dl = a.downloading
         val gemini = a.gemini.active
-        if (showModels || (model == null && !gemini && a.messages.isEmpty())) { drawModels(c, model, dl); return }
+        if (showModels) { drawModels(c, model, dl); return }
 
         if (gemini) c.label("Gemini: " + a.geminiModel.ifEmpty { "online" }, c.pad, c.y, 22f, XrTheme.textDim)
-        else c.label(model?.let { "IA no celular: ${it.label}" } ?: "Sem modelo: só comandos simples", c.pad, c.y, 22f, XrTheme.textDim)
+        else c.label(model?.let { "IA no celular: ${it.label}" } ?: "Comandos de voz: sem chave e sem conta", c.pad, c.y, 22f, XrTheme.textDim)
         c.button("models", "Modelo e voz", c.w - c.pad - 260f, c.y - 8f, 260f, 56f) { showModels = true }
         c.y += 64f
         // conversation, newest at the bottom; older messages scroll off the top
@@ -40,13 +40,14 @@ class AssistantPanel(
             val color = if (m.fromUser) XrTheme.text else XrTheme.accent2
             y += c.label(m.text, x, y, 26f, color, bold = m.fromUser, maxWidth = c.w * 0.7f - c.pad) + 18f
         }
-        if (shown.isEmpty()) c.paragraph("Pergunte qualquer coisa sobre o HyperMagic ou peça: \"abre o YouTube e escurece o fundo\", \"deixa mais fluido\", \"por que minha mão está pequena?\", \"salva este espaço como estudo\".", 26f)
+        if (shown.isEmpty() && model == null && !gemini) c.paragraph("Toque em Falar e diga, por exemplo: \"Open YouTube\", \"Search for SpongeBob\", \"Click the first video\", \"Type hello\", \"Scroll down\", \"Go back\". Funciona em tagalo e inglês, sem chave.", 26f)
+        else if (shown.isEmpty()) c.paragraph("Pergunte qualquer coisa sobre o HyperMagic ou peça: \"abre o YouTube e escurece o fundo\", \"deixa mais fluido\", \"por que minha mão está pequena?\", \"salva este espaço como estudo\".", 26f)
         if (a.status.isNotEmpty()) c.label(a.status, c.pad, bottom - 36f, 24f, XrTheme.accent2)
 
         if (editor.active) {
             c.label(editor.text + "|", c.pad, c.h - 116f, 28f, XrTheme.text, maxWidth = c.w - 2 * c.pad - 260f)
             c.button("send", "Enviar", c.w - c.pad - 240f, c.h - 110f, 240f, 80f, accent = true) { closeKeyboard(); val t = editor.text; editor.cancel(); a.ask(t) }
-        } else if (a.busy && gemini) {
+        } else if (a.busy && model == null || a.busy && gemini) {
             c.button("stop", "Parar", c.pad, c.h - 110f, c.w - 2 * c.pad, 80f, accent = true) { a.stop() }
         } else if (a.waitingYes) {
             val bw = (c.w - 2 * c.pad - 20f) / 2

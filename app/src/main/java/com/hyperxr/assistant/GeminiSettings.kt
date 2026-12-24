@@ -16,7 +16,8 @@ import javax.crypto.spec.GCMParameterSpec
  * Android Keystore, is only sent to Google's API and is never written to a log.
  */
 class GeminiSettings(context: Context) {
-    private val prefs = context.applicationContext.getSharedPreferences("gemini", Context.MODE_PRIVATE)
+    private val app = context.applicationContext
+    private val prefs = app.getSharedPreferences("gemini", Context.MODE_PRIVATE)
 
     var enabled: Boolean
         get() = prefs.getBoolean("enabled", true)
@@ -25,12 +26,23 @@ class GeminiSettings(context: Context) {
     var model: String
         get() = prefs.getString("model", "") ?: ""
         set(v) = prefs.edit().putString("model", v).apply()
-    /** Language of the speech recognition ("" = the phone's). */
+    /** Language of the speech recognition ("" = [speechTag] decides). */
     var speechLanguage: String
         get() = prefs.getString("speech", "") ?: ""
         set(v) = prefs.edit().putString("speech", v).apply()
     val hasKey: Boolean get() = prefs.contains("key")
-    val active: Boolean get() = enabled && hasKey
+    /** Google refused the saved key: the phone's own commands answer until a key is accepted. */
+    var refused: Boolean
+        get() = prefs.getBoolean("refused", false)
+        set(v) = prefs.edit().putBoolean("refused", v).apply()
+    val active: Boolean get() = enabled && hasKey && !refused
+
+    /** The chosen speech language; by default Filipino on phones with a Philippine SIM or region. */
+    fun speechTag(): String = speechLanguage.ifEmpty {
+        val l = java.util.Locale.getDefault()
+        val sim = runCatching { app.getSystemService(android.telephony.TelephonyManager::class.java)?.simCountryIso }.getOrNull().orEmpty()
+        if (sim.equals("ph", true) || l.country == "PH" || l.language in setOf("fil", "tl")) "fil-PH" else l.toLanguageTag()
+    }
 
     var key: String
         get() {
@@ -43,6 +55,7 @@ class GeminiSettings(context: Context) {
             }.onFailure { Diagnostics.log("Gemini key unreadable: ${it.javaClass.simpleName}") }.getOrDefault("")
         }
         set(v) {
+            refused = false
             if (v.isBlank()) { prefs.edit().remove("key").apply(); return }
             val c = Cipher.getInstance(ALGORITHM)
             c.init(Cipher.ENCRYPT_MODE, secret())

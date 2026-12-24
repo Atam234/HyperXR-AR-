@@ -104,6 +104,10 @@ abstract class SpatialWindow(val title: String, val screen: VirtualScreen, overr
     var onKeyboardRequest: (() -> Unit)? = null
     /** False while a text field tapped at [tapMs] (uptime) has not taken the focus yet, when that is known. */
     open fun fieldReady(tapMs: Long): Boolean = true
+    /** True when [findOnPage] can look into the content (web pages). */
+    open val hasPage: Boolean get() = false
+    /** Asks the page where something is (assets/pageext/find.js); [done] gets its JSON answer, null when it cannot answer now. */
+    open fun findOnPage(query: org.json.JSONObject, done: (org.json.JSONObject?) -> Unit) = done(null)
     abstract fun back()
     abstract fun close()
     open val supportsReload: Boolean get() = false

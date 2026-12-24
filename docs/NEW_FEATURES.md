@@ -76,6 +76,14 @@ assistente.
 As instruções foram testadas no PC com os mesmos modelos Qwen 2.5 (versão transformers), não no
 celular.
 
+## Comandos de voz sem chave
+
+Voz (ou o app Assistente) entende tagalo, taglish e inglês com regras no próprio celular
+(`core/.../assistant/PageCommands.kt`): abrir apps e sites, pesquisar, tocar em botões, links e no
+"primeiro vídeo", digitar, rolar, voltar, pausar. Quem acha o botão na página é a extensão embutida
+`assets/pageext` (GeckoView) ou o mesmo script no WebView; o toque é um toque real na janela. Sem
+chave, conta ou download. Com um Gemini recusado, sem cota ou sem resposta, estes comandos assumem.
+
 ## Gemini (opcional, online)
 
 Com uma chave de API do Gemini (Configurações 2D > Rede > Assistente Gemini), o assistente passa a

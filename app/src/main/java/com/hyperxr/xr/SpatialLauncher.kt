@@ -1093,7 +1093,7 @@ class SpatialLauncher(override val activity: android.app.Activity, private val r
         sr.startListening(android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE,
-                com.hyperxr.assistant.GeminiSettings(activity).speechLanguage.ifEmpty { java.util.Locale.getDefault().toLanguageTag() })
+                com.hyperxr.assistant.GeminiSettings(activity).speechTag())
         })
     }
 

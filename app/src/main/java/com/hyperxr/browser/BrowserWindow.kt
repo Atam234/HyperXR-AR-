@@ -242,6 +242,7 @@ class BrowserWindow(
             }
         }
         s.promptDelegate = prompts
+        PageBridge.attach(runtime, s)
     }
 
     private fun recover(tab: Tab) {
@@ -353,6 +354,11 @@ class BrowserWindow(
             s.textInput.onKeyDown(keyCode, KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0, 0, KeyCharacterMap.VIRTUAL_KEYBOARD, 0))
             s.textInput.onKeyUp(keyCode, KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0, 0, KeyCharacterMap.VIRTUAL_KEYBOARD, 0))
         }
+    }
+
+    override val hasPage: Boolean get() = true
+    override fun findOnPage(query: org.json.JSONObject, done: (org.json.JSONObject?) -> Unit) {
+        activity.runOnUiThread { active?.let { PageBridge.ask(it.session, query, done) } ?: done(null) }
     }
 
     override fun scroll(deltaPx: Float) {

@@ -439,8 +439,10 @@ private fun GeminiCard(a: MainActivity) {
             var ids = emptyList<String>()
             val text = try {
                 ids = com.hyperxr.assistant.GeminiClient({ g.key }).models()
+                g.refused = false
                 "Chave aceita. Modelos disponíveis: ${ids.size}"
             } catch (e: com.hyperxr.assistant.GeminiException) {
+                if (e.kind == com.hyperxr.assistant.GeminiException.Kind.KEY) g.refused = true
                 when {
                     e.kind != com.hyperxr.assistant.GeminiException.Kind.KEY -> "Sem resposta do Gemini. Confira a internet e tente de novo."
                     e.fromGoogle.isNotEmpty() -> "O Google reconheceu a chave, mas não permite o uso: ${e.fromGoogle}"
@@ -451,7 +453,13 @@ private fun GeminiCard(a: MainActivity) {
         }.start()
     }
 
-    SectionCard("Assistente Gemini", "Fale ou digite um pedido no XR (botão Voz ou app Assistente) e o Gemini abre páginas, toca e digita por você.") {
+    SectionCard("Comandos de voz", "Já funcionam, sem chave e sem conta. No XR, toque em Voz e fale em tagalo ou inglês.") {
+        Note("\"Open YouTube\"  ·  \"Search for SpongeBob\"  ·  \"Click the first video\"  ·  \"Type hello\"  ·  \"Scroll down\"  ·  \"Go back\"", HxColors.text)
+        ChoiceRow("Idioma da fala", listOf("", "fil-PH", "en-US"), speech, { c ->
+            when (c) { "" -> "Automático"; "fil-PH" -> "Filipino (Tagalog)"; else -> "English" }
+        }) { v -> speech = v; g.speechLanguage = v }
+    }
+    SectionCard("Assistente Gemini (opcional)", "Fale ou digite um pedido no XR (botão Voz ou app Assistente) e o Gemini abre páginas, toca e digita por você.") {
         if (hasKey) {
             ToggleRow("Usar o Gemini", on) { v -> on = v; g.enabled = v }
             val names = builtIn.map { it.id } + found.filter { id -> builtIn.none { it.id == id } }
@@ -478,9 +486,7 @@ private fun GeminiCard(a: MainActivity) {
             }
         }
         if (result.isNotEmpty()) Note(result, HxColors.text)
-        ChoiceRow("Idioma da fala", listOf("", "fil-PH", "en-US"), speech, { c ->
-            when (c) { "" -> "Idioma do celular"; "fil-PH" -> "Filipino (Tagalog)"; else -> "English" }
-        }) { v -> speech = v; g.speechLanguage = v }
+        if (g.refused && hasKey && !testing) Note("O Google recusou esta chave, então os comandos de voz sem chave respondem no lugar do Gemini. Não precisa fazer nada.", HxColors.text)
         Note("A cada passo, uma foto da janela da frente e o seu pedido vão para o Google. No plano grátis o Google pode usar esses dados para melhorar os produtos: não use com senhas, banco ou conversas privadas abertos na janela.")
         Note("Para não pagar nada, crie a chave num projeto do Google sem faturamento.")
     }
