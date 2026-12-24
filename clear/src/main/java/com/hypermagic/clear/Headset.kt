@@ -16,7 +16,9 @@ import android.os.Build
 import android.os.Handler
 import android.os.SystemClock
 import android.util.Log
+import android.view.InputDevice
 import android.view.KeyEvent
+import android.view.MotionEvent
 
 /** What a button of a headset or remote means here. */
 enum class Tap { PRESS, NEXT, BACK }
@@ -109,10 +111,33 @@ class Headset(private val context: Context, private val ui: Handler, private val
         return true
     }
 
+    /** Any button of a Bluetooth remote that is not a full keyboard in use ([typing]); each kind sends other codes. */
+    fun remote(e: KeyEvent, typing: Boolean): Boolean {
+        val d = e.device ?: return false
+        val outside = if (Build.VERSION.SDK_INT >= 29) d.isExternal else !d.isVirtual
+        if (!outside || !presses(e.keyCode, d.keyboardType == InputDevice.KEYBOARD_TYPE_ALPHABETIC, typing)) return false
+        if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0) sent(KeyEvent.keyCodeToString(e.keyCode).removePrefix("KEYCODE_"), Tap.PRESS)
+        return true
+    }
+    /** The trigger of a remote that counts as a joystick. */
+    fun motion(e: MotionEvent) {
+        if (e.source and InputDevice.SOURCE_JOYSTICK != InputDevice.SOURCE_JOYSTICK) return
+        val down = listOf(MotionEvent.AXIS_GAS, MotionEvent.AXIS_BRAKE, MotionEvent.AXIS_LTRIGGER, MotionEvent.AXIS_RTRIGGER).any { e.getAxisValue(it) > 0.5f }
+        if (down && !trigger) sent("trigger", Tap.PRESS)
+        trigger = down
+    }
+    private var trigger = false
+
     /** Some earphones send two codes for one press. */
     class Once { private var last = -1000L; fun ok(now: Long): Boolean { val far = now - last > 250; if (far) last = now; return far } }
 
     companion object {
+        fun presses(code: Int, keyboard: Boolean, typing: Boolean): Boolean = when (code) {
+            KeyEvent.KEYCODE_UNKNOWN, KeyEvent.KEYCODE_HOME, KeyEvent.KEYCODE_POWER, KeyEvent.KEYCODE_VOLUME_DOWN, KeyEvent.KEYCODE_VOLUME_MUTE,
+            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> false
+            KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_SPACE, KeyEvent.KEYCODE_NUMPAD_ENTER -> !typing
+            else -> !keyboard || KeyEvent.isGamepadButton(code) || code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_CAMERA
+        }
         fun of(code: Int): Tap? = when (code) {
             KeyEvent.KEYCODE_HEADSETHOOK, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_PAUSE, KeyEvent.KEYCODE_MEDIA_STOP -> Tap.PRESS
             KeyEvent.KEYCODE_MEDIA_NEXT, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> Tap.NEXT

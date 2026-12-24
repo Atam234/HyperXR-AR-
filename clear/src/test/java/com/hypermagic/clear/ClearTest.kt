@@ -153,6 +153,13 @@ class ClearTest {
         }
     }
 
+    @Test fun anyButtonOfARemotePresses() {
+        for (c in listOf(96, 97, 99, 100, 108, 109, 4, 66, 23, 27, 62, 188)) assertTrue("$c", Headset.presses(c, false, false))
+        for (c in listOf(3, 25, 19, 20, 21, 22, 0)) assertFalse("$c", Headset.presses(c, false, false))
+        // a full keyboard: letters stay letters, and Enter belongs to the text that is being typed
+        assertFalse(Headset.presses(29, true, false)); assertFalse(Headset.presses(66, true, true)); assertTrue(Headset.presses(66, true, false))
+    }
+
     @Test fun aSureSignPressesAtOnce() {
         val l = SignLogic(); assertTrue(l.update(Sign.LIKE, 0f, true)); assertFalse(l.update(Sign.LIKE, 200f, true))
     }

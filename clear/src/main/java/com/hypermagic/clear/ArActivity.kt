@@ -82,6 +82,7 @@ class ArActivity : Activity() {
         head = Head(this, debuggable && intent.getBooleanExtra("cam", false)); hands = Hands(this, head, { signed = true }, { down -> signAt = SystemClock.uptimeMillis(); ui.post { flick(down) } }) { ui.post { say("Hand signs do not work on this phone. Tap the headset instead") } }; eye = Eye(this, head, hands); voice = Voice(this)
         // the tap itself shakes the look a little: what was looked at just before counts
         knock = Knock(this, ui) { knocks++; Log.i(TAG, "knock"); if (placing.done) signed = true }
+        if (!prefs.signs) hands.rest = -1
         hands.onChange = { ui.post { showHand() } }
         headset = Headset(this, ui) { when (it) { Tap.PRESS -> signed = true; Tap.NEXT -> { signAt = SystemClock.uptimeMillis(); flick(true) }; Tap.BACK -> { signAt = SystemClock.uptimeMillis(); flick(false) } } }
         page = Page(this, ::say) { on -> theater = on; bar() }
@@ -151,6 +152,7 @@ class ArActivity : Activity() {
         prefs.report = "Taps on the headset: $knocks (strongest %.1f, ${knock.readings} readings)\n".format(knock.finder.peak) +
             "Headset button: ${headset.count}, last: ${headset.heard}, connected: ${if (headset.connected) "yes" else "no"}\n" +
             "Hand: looked ${hands.looks} times, seen ${hands.found}, signs ${hands.signs}, %.0f ms each\n".format(hands.costMs) +
+            "Phone resting: ${head.held} of ${head.frames} pictures, shake %.2f, turn %.1f, ${head.sensorName}\n".format(head.rest.shake, Math.toDegrees(head.rest.turned.toDouble())) +
             "Picture: %.0f per second, camera ${eye.size}, tracking ${if (head.byCamera) "camera" else "sensor"} ${head.frames}, lost ${head.lost}".format(fps) +
             listOfNotNull(eye.error, hands.problem.ifEmpty { null }).joinToString("") { "\nProblem: $it" }
     }
@@ -203,14 +205,16 @@ class ArActivity : Activity() {
 
     /** While an open palm is up, the window goes where the hand goes; lowered, it stays there. */
     private fun carry(dt: Float) {
-        val p = if (placing.done) hands.palm else null
-        if (p == null) { held = false; return }
-        if (!held) { held = true; gripA = turn(placeA - p.a); gripY = placeY - p.y }
+        if (!moving || !placing.done) { held = false; return }
+        if (!held) { held = true; gripA = turn(placeA - gazeA); gripY = placeY - gazeY }
         val k = 1f - exp(-dt * 12f)
-        placeA = turn(placeA + turn(p.a + gripA - placeA) * k)
-        placeY += ((p.y + gripY).coerceIn(-0.6f, 0.9f) - placeY) * k
+        placeA = turn(placeA + turn(gazeA + gripA - placeA) * k)
+        placeY += ((gazeY + gripY).coerceIn(-0.6f, 0.9f) - placeY) * k
         lastUsed = SystemClock.uptimeMillis()
     }
+    /** Move was pressed: the window goes along with the look until the next press. */
+    @Volatile private var moving = false
+    private var gazeA = 0f; private var gazeY = 0f
     private fun turn(a: Float) = atan2(sin(a), cos(a))
     private fun centre() { placeA = 0f; placeY = 0f; head.recenter() }
 
@@ -246,6 +250,7 @@ class ArActivity : Activity() {
         // where the middle of the view points
         scene.head.rotate(dir.set(0f, 0f, -1f), dir)
         val a = atan2(dir.x, -dir.z); val y = dir.y / max(hypot(dir.x, dir.z), 0.05f)
+        gazeA = a; gazeY = y
         val now = SystemClock.uptimeMillis()
         if (returned > 0 && (!head.searching || now - returned > 4000)) {
             if (head.searching) { placing = Placing(); placeA = 0f; placeY = 0f }
@@ -278,7 +283,8 @@ class ArActivity : Activity() {
             scene.mark.yaw = g.yaw + (b.box.centerX() / s.w - 0.5f) * g.width; scene.mark.width = b.box.width() / s.w * g.width
             scene.mark.top = g.top - b.box.top / s.h * th; scene.mark.bottom = g.top - b.box.bottom / s.h * th
         }
-        if (pressed || sign) {
+        if ((pressed || sign) && moving) { moving = false; pressed = false; signAt = now; click(); ui.post { say("The window stays here") } }
+        else if (pressed || sign) {
             // the headset's button presses at once what is looked at; a sign, what was looked at when the hand came up
             val key = if (sign) aim.key ?: button?.id else button?.id ?: if (onWindow) PAGE else if (inMovie) "play" else null
             pressed = false; lastUsed = now; signAt = now
@@ -350,7 +356,8 @@ class ArActivity : Activity() {
                 "smaller" -> { size = (size - 0.1f).coerceAtLeast(0.7f); prefs.size = size }
                 "bigger" -> { size = (size + 0.1f).coerceAtMost(1.4f); prefs.size = size }
                 "view" -> setView((view + 1) % 3)
-                "center" -> centre()
+                "move" -> { moving = true; say("Look where you want the window, then press again") }
+                "center" -> { moving = false; centre() }
                 "play" -> { movie.toggle() }
                 "less" -> movie.skip(-10_000)
                 "more" -> movie.skip(10_000)
@@ -388,8 +395,7 @@ class ArActivity : Activity() {
     /** Says what the camera makes of the hand, so it is clear what to change when a sign does not work. */
     private fun showHand() {
         val t = if (!hands.seen) "" else when (hands.sign) {
-            Sign.LIKE, Sign.OK -> "👍 press"; Sign.ONE -> "☝ next"; Sign.TWO -> "✌ back"; Sign.PALM -> "🖐 hold still to move the window"
-            else -> "Hand seen. Show 👍, or tap the headset"
+            Sign.LIKE, Sign.OK -> "👍 press"; Sign.ONE -> "☝ next"; Sign.TWO -> "✌ back"; else -> "Hand seen. Show 👍, or tap the headset"
         }
         if (t != handNote) { handNote = t; if (note.isEmpty()) { if (t.isNotEmpty()) lastUsed = SystemClock.uptimeMillis(); bar() } }
     }
@@ -406,9 +412,9 @@ class ArActivity : Activity() {
         if (typing) drawKeys()
         val v = "view" to listOf("Camera on", "Camera dim", "Camera off")[view]
         val cells = when (mode) {
-            Mode.HOME -> listOf("voice" to "Voice", "mic" to "Search mic", v, "center" to "Center", "smaller" to "Smaller", "bigger" to "Bigger")
-            Mode.PAGE -> listOf("home" to "Home", "back" to "Back", "up" to "Up", "down" to "Down", "mic" to "Type mic", "keys" to "Keyboard", "voice" to "Voice", v, "center" to "Center", "smaller" to "Smaller", "bigger" to "Bigger", "loud" to "Louder")
-            Mode.MOVIE -> listOf("home" to "Home", "less" to "− 10 s", "play" to if (movie.playing) "Pause" else "Play", "more" to "+ 10 s", "voice" to "Voice", v, "center" to "Center", "smaller" to "Smaller", "bigger" to "Bigger", "loud" to "Louder")
+            Mode.HOME -> listOf("voice" to "Voice", "mic" to "Search mic", v, "move" to "Move", "center" to "Center", "smaller" to "Smaller", "bigger" to "Bigger")
+            Mode.PAGE -> listOf("home" to "Home", "back" to "Back", "up" to "Up", "down" to "Down", "mic" to "Type mic", "keys" to "Keyboard", "voice" to "Voice", v, "move" to "Move", "center" to "Center", "smaller" to "Smaller", "bigger" to "Bigger", "loud" to "Louder")
+            Mode.MOVIE -> listOf("home" to "Home", "less" to "− 10 s", "play" to if (movie.playing) "Pause" else "Play", "more" to "+ 10 s", "voice" to "Voice", v, "move" to "Move", "center" to "Center", "smaller" to "Smaller", "bigger" to "Bigger", "loud" to "Louder")
         }
         dock.sheet.draw(Sheet.grid(cells, 4, 24f, 60f, 1000f, 324f), note = note.ifEmpty { handNote }, strong = lit())
     }
@@ -428,24 +434,17 @@ class ArActivity : Activity() {
     override fun dispatchTouchEvent(e: MotionEvent): Boolean { if (e.actionMasked == MotionEvent.ACTION_DOWN) pressed = true; return true }
     override fun dispatchGenericMotionEvent(e: MotionEvent): Boolean {
         if (e.actionMasked == MotionEvent.ACTION_BUTTON_PRESS) pressed = true
+        headset.motion(e)
         if (e.actionMasked == MotionEvent.ACTION_SCROLL && mode == Mode.PAGE) page.scroll(e.getAxisValue(MotionEvent.AXIS_VSCROLL) < 0)
         return true
     }
+    private var typedAt = -100_000L
     override fun dispatchKeyEvent(e: KeyEvent): Boolean {
         if (headset.key(e)) return true
         // volume up presses, of a small remote or of the phone itself; volume down stays what it is
         if (e.keyCode == KeyEvent.KEYCODE_VOLUME_UP) { if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0) headset.sent("volume key", Tap.PRESS); return true }
-        when (e.keyCode) {
-            KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_BUTTON_R1, KeyEvent.KEYCODE_BUTTON_R2, KeyEvent.KEYCODE_BUTTON_X, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_CAMERA -> { if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0) pressed = true; return true }
-            KeyEvent.KEYCODE_BUTTON_B -> { if (e.action == KeyEvent.ACTION_DOWN) press("back"); return true }
-            KeyEvent.KEYCODE_BUTTON_Y -> { if (e.action == KeyEvent.ACTION_DOWN) press("voice"); return true }
-            KeyEvent.KEYCODE_BUTTON_START -> { if (e.action == KeyEvent.ACTION_DOWN) press("center"); return true }
-        }
-        // whatever else a small remote sends is a press too
-        if (e.device?.let { !it.isVirtual && it.keyboardType != InputDevice.KEYBOARD_TYPE_ALPHABETIC } == true && !e.isSystem && e.keyCode != KeyEvent.KEYCODE_UNKNOWN && e.keyCode !in ARROWS) {
-            if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0) headset.sent(KeyEvent.keyCodeToString(e.keyCode), Tap.PRESS)
-            return true
-        }
+        if (e.isPrintingKey && e.keyCode != KeyEvent.KEYCODE_SPACE) typedAt = SystemClock.uptimeMillis()
+        if (headset.remote(e, SystemClock.uptimeMillis() - typedAt < 60_000)) return true
         if (mode == Mode.PAGE && e.source and InputDevice.SOURCE_KEYBOARD == InputDevice.SOURCE_KEYBOARD && (e.isPrintingKey || e.keyCode in EDIT)) { page.hardwareKey(e); return true }
         return super.dispatchKeyEvent(e)
     }
@@ -587,7 +586,6 @@ class ArActivity : Activity() {
         const val PAGE = "page point"
         /** The phone's camera sees less than the headset shows; everything is magnified alike to fill it. */
         const val ZOOM = 1.35f
-        val ARROWS = setOf(KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN)
         val EDIT = setOf(KeyEvent.KEYCODE_DEL, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_SPACE, KeyEvent.KEYCODE_TAB, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN)
         val TILES = listOf(
             Tile("web:youtube", "YouTube", "https://m.youtube.com"),

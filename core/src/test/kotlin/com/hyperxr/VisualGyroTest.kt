@@ -169,6 +169,44 @@ class VisualGyroTest {
         for ((r, k, e) in got) assertTrue("size $r known $k: $e deg", e < 1.5f)
     }
 
+    /** Like [handVisit] without any hand detector, but with the motion sensors: [turn] degrees a picture from picture 30 on, noticed [late] pictures after. */
+    private fun heldVisit(r: Int, turn: Float, late: Int, hand: Boolean = true): Pair<Float, Float> {
+        val g = VisualGyro(f, f, w / 2f, h / 2f, robust = true); val hold = com.hyperxr.headtracking.StillHold()
+        var rest = 0f; var end = 0f
+        for (i in 0..69) {
+            val hy = if (i < 5) 200 else if (i < 17) 200 - (i - 5) * 11 else if (i < 24) 70 + (i % 5) * 6 else 70 + (i - 24) * 25
+            val o = yawPitch(turn * maxOf(0, i - 29).coerceAtMost(25), 0f)
+            val before = g.orientation.copy()
+            g.process(render(o).let { if (hand) withHand(it, 80 + (i % 9) * 4, hy, r) else it }, i * 50_000_000L)
+            hold.apply(before, g.orientation, turn == 0f || i < 30 + late || i > 62, i * 50_000_000L, 0.05f)
+            end = VisualGyro.angleDeg(g.orientation, expected(yawPitch(0f, 0f), o))
+            if (i < 30) rest = maxOf(rest, end)
+        }
+        return rest to end
+    }
+
+    @Test fun nothingInThePictureMovesTheRoomWhileThePhoneRests() {
+        for (bare in listOf(false, true)) { plain = bare
+            for (r in listOf(25, 38, 50, 70)) { val (rest, _) = heldVisit(r, 0f, 0); println("resting, hand $r, plain $bare: $rest deg"); assertTrue("hand $r: $rest deg", rest < 0.6f) }
+            for (turn in listOf(0.2f, 0.5f, 2f)) for (late in listOf(0, 3, 6)) for (hand in listOf(false, true)) {
+                val (_, end) = heldVisit(38, turn, late, hand); println("turn $turn, sensors $late late, hand $hand, plain $bare: off by $end deg"); assertTrue("turn $turn late $late hand $hand: $end deg", end < 1.5f)
+            }
+        }
+    }
+
+    @Test fun restIsToldFromTurning() {
+        fun run(shake: Float, degPerS: Float): Float {
+            val r = com.hyperxr.headtracking.RestFinder(); val rnd = java.util.Random(3); var n = 0
+            for (i in 0 until 400) { val t = i * 10_000_000L
+                r.acceleration(9.8f + rnd.nextGaussian().toFloat() * shake, rnd.nextGaussian().toFloat() * shake, 0f, t)
+                r.rotation(yawPitch(degPerS * i / 100f + rnd.nextGaussian().toFloat() * 0.15f, 0f), t)
+                if (i > 200 && r.still) n++ }
+            return n / 199f
+        }
+        assertTrue("on a table", run(0.03f, 0f) > 0.95f); assertTrue("on a quiet head", run(0.06f, 0f) > 0.95f)
+        assertTrue("slow turn", run(0.03f, 5f) < 0.05f); assertTrue("turn", run(0.1f, 60f) < 0.01f)
+    }
+
     @Test fun gravityLevelsTheView() {
         val g = VisualGyro(f, f, w / 2f, h / 2f)
         g.reset(Quat.fromAxisAngle(1f, 0f, 0f, 0.3f))  // believes it is pitched 17 degrees

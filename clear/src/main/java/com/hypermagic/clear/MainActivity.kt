@@ -1,5 +1,9 @@
 package com.hypermagic.clear
 
+import android.view.MotionEvent
+import android.view.KeyEvent
+import android.os.Looper
+import android.os.Handler
 import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
@@ -27,8 +31,20 @@ class MainActivity : Activity() {
     private var start: Intent? = null
 
     private var report: TextView? = null
-    /** What happened in the AR view the last time. */
-    override fun onResume() { super.onResume(); report?.text = if (prefs.report.isEmpty()) "" else "Last time in AR\n" + prefs.report }
+    private var heard: TextView? = null
+    private val headset by lazy { Headset(this, Handler(Looper.getMainLooper())) { tell() } }
+    /** Shows at once whether the headset's button reaches the app, before the phone goes into the viewer. */
+    private fun tell() {
+        heard?.text = if (headset.count > 0) "✓ Headset button works (${headset.heard}, ${headset.count})" else "Press your Bluetooth headset's button now to test it"
+    }
+    override fun onResume() {
+        super.onResume(); headset.start(); tell()
+        // what happened in the AR view the last time
+        report?.text = if (prefs.report.isEmpty()) "" else "Last time in AR\n" + prefs.report
+    }
+    override fun onPause() { headset.stop(); super.onPause() }
+    override fun dispatchKeyEvent(e: KeyEvent) = headset.key(e) || headset.remote(e, false) || super.dispatchKeyEvent(e)
+    override fun dispatchGenericMotionEvent(e: MotionEvent): Boolean { headset.motion(e); return super.dispatchGenericMotionEvent(e) }
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
@@ -53,7 +69,13 @@ class MainActivity : Activity() {
         button("Play a video from this phone", false) {
             startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("video/*").addCategory(Intent.CATEGORY_OPENABLE), PICK)
         }
-        text("Press Start AR and put the phone in the headset.\n\nPRESS: look at a button, then tap the side of the headset once with a finger. The volume up key and the button of Bluetooth earphones press too.\n\nWith the back camera uncovered, your hand works as well: 👍 press, ☝ next video or down, ✌ back or up, 🖐 inside of the hand held still: move the window.", 15f, DIM, 14)
+        heard = text("", 17f, ACCENT, 18)
+        report = text("", 13f, DIM, 14)
+        text("Press Start AR and put the phone in the headset.\n\nPRESS: look at a button, then press the button of your Bluetooth headset, or tap the side of the VR headset once with a finger.\n\nMOVE THE WINDOW: press Move, look where you want it, press again. It stays there.", 15f, DIM, 14)
+        lateinit var signs: Button
+        fun signsText() = "Hand signs: " + if (prefs.signs) "on" else "off"
+        signs = button(signsText(), false, 14) { prefs.signs = !prefs.signs; signs.text = signsText() }
+        text("With the back camera uncovered: 👍 press, ☝ next video or down, ✌ back or up. Slows small phones.", 13f, DIM, 6)
 
         text("Headset", 18f, top = 28)
         val now = ViewerCatalog.byId(prefs.viewer) ?: ViewerCatalog.all.first()
@@ -76,7 +98,6 @@ class MainActivity : Activity() {
             })
         }, LinearLayout.LayoutParams(-1, dp(44)))
         button("Privacy", false, 16) { AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert).setTitle("Privacy").setMessage(PRIVACY).setPositiveButton("Close", null).show() }
-        report = text("", 13f, DIM, 16)
         text("Free software, GPL-3.0: github.com/Atam234/HyperXR-AR-", 13f, DIM, 16)
 
         val scroll = ScrollView(this).apply { addView(col); setBackgroundColor(Color.rgb(14, 20, 32)) }

@@ -7,11 +7,13 @@ made for phones with about 4 GB of memory, including phones without a real gyros
 - One drawing pass at the full resolution of the screen; the lens correction is in the vertex shader.
 - The resolution never drops. If the phone cannot keep up, sharpening goes first, then extra samples.
 - Without a real gyroscope the head is followed with the camera picture (`Head.kt`).
+- While the phone rests by its motion sensors, nothing in the camera picture moves the windows (`StillHold.kt`).
+- Move, then a second press, puts the window where the user looks. The hand no longer moves windows.
 - A finger tap on the headset presses what is looked at (`Knock.kt`): a short jolt in the accelerometer with quiet around it.
 - The first screen shows what reached the app the last time (taps, headset keys, hands), to find what fails on a phone.
 - Volume up, and the button of Bluetooth earphones or a small remote presses what is looked at; their next and previous scroll (`Headset.kt`).
   Silence is played while the AR view is open, or Android would give the button to another app.
-- 👍 (or 👌) in front of the camera presses what was looked at when the hand came up (`Hands.kt`, `Signs.kt`, `Aim`).
+- Hand signs are off until switched on in the first screen. 👍 (or 👌) in front of the camera presses what was looked at when the hand came up (`Hands.kt`, `Signs.kt`, `Aim`).
   Nothing is pressed by looking alone. The hand model is Google's MediaPipe Gesture Recognizer (Apache 2.0), run on the phone.
 - ☝ scrolls to the next video or further down a page, ✌ back up, repeating while held; ten seconds on or back in a full
   screen video. Pages get a real swipe (`Page.scroll`).

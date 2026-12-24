@@ -12,6 +12,8 @@ import android.os.Process
 import android.os.SystemClock
 import android.view.Surface
 import com.hyperxr.headtracking.GrayImage
+import com.hyperxr.headtracking.RestFinder
+import com.hyperxr.headtracking.StillHold
 import com.hyperxr.headtracking.VisualGyro
 import com.hyperxr.math.Quat
 import com.hyperxr.math.Vec3
@@ -56,10 +58,18 @@ class Head(context: Context, forceCamera: Boolean = false) : SensorEventListener
     private val yaw0 = Quat(); private var recenter = true
     private val tmp = Quat(); private val tmp2 = Quat()
 
+    /** The phone itself rests: nothing in the picture may move the windows then. */
+    val rest = RestFinder()
+    private val hold = StillHold()
+    @Volatile private var finding = false; private var followNs = 0L
+    /** For the report: pictures held still. */
+    @Volatile var held = 0; private set
+    val sensorName get() = gyroscope?.name ?: "none"
+
     fun start() {
         // the sensors choose a new "forward" each time they are switched on
         synchronized(lock) { n = 0; haveSensor = false }
-        handler.post { haveLast = false }
+        handler.post { haveLast = false; rest.clear(); hold.clear() }
         (sm.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR) ?: sm.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR))?.let { sm.registerListener(this, it, 5000, 0, handler) }
         if (byCamera) sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)?.let { sm.registerListener(this, it, 10000, 0, handler) }
         else gyroscope?.let { sm.registerListener(this, it, 5000, 0, handler) }
@@ -73,6 +83,7 @@ class Head(context: Context, forceCamera: Boolean = false) : SensorEventListener
         when (e.sensor.type) {
             Sensor.TYPE_GYROSCOPE -> synchronized(lock) { spin.set(e.values[0], e.values[1], e.values[2]) }
             Sensor.TYPE_ACCELEROMETER -> {
+                rest.acceleration(e.values[0], e.values[1], e.values[2], e.timestamp)
                 val k = if (haveUp) 0.1f else 1f; haveUp = true
                 up.set(up.x + (e.values[0] - up.x) * k, up.y + (e.values[1] - up.y) * k, up.z + (e.values[2] - up.z) * k)
             }
@@ -80,6 +91,7 @@ class Head(context: Context, forceCamera: Boolean = false) : SensorEventListener
                 val x = e.values[0]; val y = e.values[1]; val z = e.values[2]
                 val w = if (e.values.size > 3) e.values[3] else kotlin.math.sqrt(maxOf(0f, 1f - x * x - y * y - z * z))
                 synchronized(lock) { val i = n and 255; quats[i].set(x, y, z, w); times[i] = e.timestamp; n++; haveSensor = true }
+                if (byCamera) rest.rotation(Quat(x, y, z, w), e.timestamp)
             }
         }
     }
@@ -103,7 +115,7 @@ class Head(context: Context, forceCamera: Boolean = false) : SensorEventListener
     /** The room has not been recognised again yet. */
     @Volatile var searching = false; private set
     /** The phone may have moved unseen (the app was left): look for the room again. */
-    fun lose() { if (byCamera) { searching = true; handler.post { visual?.lose(); searching = visual?.lost == true } } }
+    fun lose() { if (byCamera) { searching = true; finding = true; handler.post { visual?.lose(); searching = visual?.lost == true } } }
     /** A hand in the picture, see [VisualGyro.ignore]. */
     fun ignore(box: FloatArray?) { visual?.ignore = box }
     /** Head rotation when a picture was taken, not smoothed. */
@@ -122,6 +134,10 @@ class Head(context: Context, forceCamera: Boolean = false) : SensorEventListener
             if (!ok && v.ignore == null && haveLast && lastSensor.angleTo(h) < 0.4f) v.orientation.set(before.mul(lastSensor.conjugate(Quat()).mul(h, Quat()), Quat())).normalize()
             lastSensor.set(h); haveLast = true
         }
+        // looking for the room after the app was left may turn the view; afterwards only the head may
+        val t = SystemClock.elapsedRealtimeNanos(); val dt = ((t - followNs) / 1e9f).coerceIn(0f, 0.2f); followNs = t
+        if (finding) { finding = v.lost; hold.clear() }
+        else { val still = rest.still; if (still) held++; hold.apply(before, v.orientation, still, t, dt) }
         if (haveUp) headUp().let { if (it.length() in 9.3f..10.3f) v.applyGravity(it, 0.02f) }
         frames++; if (!ok) lost++; searching = v.lost
         synchronized(lock) { seen.set(v.orientation); haveSeen = true }
