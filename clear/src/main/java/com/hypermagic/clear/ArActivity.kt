@@ -81,10 +81,14 @@ class ArActivity : Activity() {
         if (Build.VERSION.SDK_INT >= 28) window.attributes = window.attributes.apply { layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES }
         head = Head(this, debuggable && intent.getBooleanExtra("cam", false)); hands = Hands(this, head, { signed = true }, { down -> signAt = SystemClock.uptimeMillis(); ui.post { flick(down) } }) { ui.post { say("Hand signs do not work on this phone. Tap the headset instead") } }; eye = Eye(this, head, hands); voice = Voice(this)
         // the tap itself shakes the look a little: what was looked at just before counts
-        knock = Knock(this, ui) { knocks++; Log.i(TAG, "knock"); if (placing.done) signed = true }
+        knock = Knock(this, ui) { knocks++; Log.i(TAG, "knock"); // a tap on an earphone shakes the phone too: what the earphone sends counts then
+            val at = SystemClock.uptimeMillis()
+            ui.postDelayed({ if (resumed && placing.done && headset.rawAt < at - 600) signed = true }, if (headset.connected) 450 else 0)
+        }
         if (!prefs.signs) hands.rest = -1
         hands.onChange = { ui.post { showHand() } }
-        headset = Headset(this, ui) { when (it) { Tap.PRESS -> signed = true; Tap.NEXT -> { signAt = SystemClock.uptimeMillis(); flick(true) }; Tap.BACK -> { signAt = SystemClock.uptimeMillis(); flick(false) } } }
+        headset = Headset(this, ui) { when (it) { Tap.PRESS -> signed = true; Tap.MIC -> { click(); dictate() }; else -> { signAt = SystemClock.uptimeMillis(); flick(it == Tap.DOWN) } } }
+        headset.learned = TapReader.read(prefs.taps)
         page = Page(this, ::say) { on -> theater = on; bar() }
         movie = Movie(this, { aspect = movie.aspect; bar() }, ::say)
         scene.items += listOf(home, dock, keys)
@@ -370,7 +374,7 @@ class ArActivity : Activity() {
         if (!placing.done || typing) return
         Log.i(TAG, "flick $down")
         when {
-            mode == Mode.HOME -> return say("Open YouTube or TikTok first, then ☝ is next and ✌ is back")
+            mode == Mode.HOME -> return say("Open YouTube or TikTok first, then scroll")
             mode == Mode.MOVIE -> movie.skip(if (down) 10_000 else -10_000)
             theater -> page.skip(down)
             else -> page.scroll(down)
@@ -442,7 +446,7 @@ class ArActivity : Activity() {
     override fun dispatchKeyEvent(e: KeyEvent): Boolean {
         if (headset.key(e)) return true
         // volume up presses, of a small remote or of the phone itself; volume down stays what it is
-        if (e.keyCode == KeyEvent.KEYCODE_VOLUME_UP) { if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0) headset.sent("volume key", Tap.PRESS); return true }
+        if (e.keyCode == KeyEvent.KEYCODE_VOLUME_UP) { if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0) headset.volumeKey(); return true }
         if (e.isPrintingKey && e.keyCode != KeyEvent.KEYCODE_SPACE) typedAt = SystemClock.uptimeMillis()
         if (headset.remote(e, SystemClock.uptimeMillis() - typedAt < 60_000)) return true
         if (mode == Mode.PAGE && e.source and InputDevice.SOURCE_KEYBOARD == InputDevice.SOURCE_KEYBOARD && (e.isPrintingKey || e.keyCode in EDIT)) { page.hardwareKey(e); return true }

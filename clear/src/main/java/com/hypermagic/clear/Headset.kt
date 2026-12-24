@@ -20,9 +20,6 @@ import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
 
-/** What a button of a headset or remote means here. */
-enum class Tap { PRESS, NEXT, BACK }
-
 /**
  * The button of Bluetooth earphones. Android hands it to the app that played sound last, so while the
  * AR view is open this one plays silence; that also keeps the earphones awake, so the first press counts.
@@ -40,6 +37,8 @@ class Headset(private val context: Context, private val ui: Handler, private val
         .any { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO || it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET || it.type == 26 /* TYPE_BLE_HEADSET */ }
 
     fun start() {
+        openAt = Long.MAX_VALUE
+        if (voiceAsked) { voiceAsked = false; ui.postDelayed({ signal("VOICE") }, 600) }
         if (session != null) return
         watchVolume()
         // the app that holds the sound is the one the buttons go to
@@ -73,7 +72,9 @@ class Headset(private val context: Context, private val ui: Handler, private val
         override fun onReceive(c: Context, i: Intent) {
             if (i.getIntExtra("android.media.EXTRA_VOLUME_STREAM_TYPE", -1) != AudioManager.STREAM_MUSIC) return
             val now = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
-            if (now > volume) { set(volume); sent("volume up", Tap.PRESS) } else volume = now
+            if (now > volume) { set(volume); signal("VOLUME_UP") }
+            else if (now < volume && (teach != null || "VOLUME_DOWN" in learned)) { set(volume); if (once.ok(SystemClock.uptimeMillis())) signal("VOLUME_DOWN") }
+            else volume = now
         }
     }
     private fun set(v: Int) { runCatching { audio.setStreamVolume(AudioManager.STREAM_MUSIC, v, 0) } }
@@ -88,13 +89,25 @@ class Headset(private val context: Context, private val ui: Handler, private val
     /** The Louder button, since the volume key presses here. */
     fun louder() { volume = (volume + 1).coerceAtMost(audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC) - 1); set(volume) }
 
-    /** Anything a headset or remote sends that means [t]. */
-    fun sent(what: String, t: Tap) {
-        heard = what; count++
-        if (once.ok(SystemClock.uptimeMillis())) { Log.i("Clear", "headset $what"); on(t) }
+    /** A finished signal, see [TapReader]. */
+    private fun signal(what: String) {
+        if (what == "VOLUME_UP" && !once.ok(SystemClock.uptimeMillis())) return
+        heard = what; count++; rawAt = SystemClock.uptimeMillis()
+        Log.i("Clear", "headset $what")
+        teach?.let { it(what); return }
+        on(learned[what] ?: TapReader.USUAL[what] ?: Tap.PRESS)
     }
+    private val reader = TapReader({ ms, f -> ui.postDelayed(f, ms) }, ::signal)
+    /** What the user has shown for the left and right side. */
+    var learned: Map<String, Tap> = emptyMap()
+    /** While the user shows the taps: gets every signal instead of [on]. */
+    var teach: ((String) -> Unit)? = null
+    /** When the headset last sent anything. */
+    var rawAt = -10_000L; private set
+    fun volumeKey() = signal("VOLUME_UP")
 
     fun stop() {
+        openAt = SystemClock.uptimeMillis()
         if (session != null) {
             runCatching { context.unregisterReceiver(volumeChanged) }
             if (lowered) { lowered = false; if (volume == audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC) - 1) set(volume + 1) }
@@ -106,8 +119,9 @@ class Headset(private val context: Context, private val ui: Handler, private val
 
     /** A key of earphones or of a remote; false when it means nothing here. */
     fun key(e: KeyEvent): Boolean {
-        val t = of(e.keyCode) ?: return false
-        if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0) sent(KeyEvent.keyCodeToString(e.keyCode).removePrefix("KEYCODE_"), t)
+        val n = TapReader.name(e.keyCode) ?: return false
+        rawAt = SystemClock.uptimeMillis()
+        if (e.action == KeyEvent.ACTION_DOWN) { if (e.repeatCount == 0) reader.down(n, SystemClock.uptimeMillis()) } else reader.up(n)
         return true
     }
 
@@ -116,33 +130,31 @@ class Headset(private val context: Context, private val ui: Handler, private val
         val d = e.device ?: return false
         val outside = if (Build.VERSION.SDK_INT >= 29) d.isExternal else !d.isVirtual
         if (!outside || !presses(e.keyCode, d.keyboardType == InputDevice.KEYBOARD_TYPE_ALPHABETIC, typing)) return false
-        if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0) sent(KeyEvent.keyCodeToString(e.keyCode).removePrefix("KEYCODE_"), Tap.PRESS)
+        if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0) signal(KeyEvent.keyCodeToString(e.keyCode).removePrefix("KEYCODE_"))
         return true
     }
     /** The trigger of a remote that counts as a joystick. */
     fun motion(e: MotionEvent) {
         if (e.source and InputDevice.SOURCE_JOYSTICK != InputDevice.SOURCE_JOYSTICK) return
         val down = listOf(MotionEvent.AXIS_GAS, MotionEvent.AXIS_BRAKE, MotionEvent.AXIS_LTRIGGER, MotionEvent.AXIS_RTRIGGER).any { e.getAxisValue(it) > 0.5f }
-        if (down && !trigger) sent("trigger", Tap.PRESS)
+        if (down && !trigger) signal("TRIGGER")
         trigger = down
     }
     private var trigger = false
 
-    /** Some earphones send two codes for one press. */
+    /** One turn of the volume arrives as several steps. */
     class Once { private var last = -1000L; fun ok(now: Long): Boolean { val far = now - last > 250; if (far) last = now; return far } }
 
     companion object {
+        /** When the app was last in front, and whether the voice helper was asked for since; see [VoiceActivity]. */
+        var openAt = -10_000L
+        var voiceAsked = false
+
         fun presses(code: Int, keyboard: Boolean, typing: Boolean): Boolean = when (code) {
             KeyEvent.KEYCODE_UNKNOWN, KeyEvent.KEYCODE_HOME, KeyEvent.KEYCODE_POWER, KeyEvent.KEYCODE_VOLUME_DOWN, KeyEvent.KEYCODE_VOLUME_MUTE,
             KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> false
             KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_SPACE, KeyEvent.KEYCODE_NUMPAD_ENTER -> !typing
             else -> !keyboard || KeyEvent.isGamepadButton(code) || code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_CAMERA
-        }
-        fun of(code: Int): Tap? = when (code) {
-            KeyEvent.KEYCODE_HEADSETHOOK, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_PAUSE, KeyEvent.KEYCODE_MEDIA_STOP -> Tap.PRESS
-            KeyEvent.KEYCODE_MEDIA_NEXT, KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> Tap.NEXT
-            KeyEvent.KEYCODE_MEDIA_PREVIOUS, KeyEvent.KEYCODE_MEDIA_REWIND -> Tap.BACK
-            else -> null
         }
     }
 }

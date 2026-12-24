@@ -9,6 +9,8 @@ made for phones with about 4 GB of memory, including phones without a real gyros
 - Without a real gyroscope the head is followed with the camera picture (`Head.kt`).
 - While the phone rests by its motion sensors, nothing in the camera picture moves the windows (`StillHold.kt`).
 - Move, then a second press, puts the window where the user looks. The hand no longer moves windows.
+- Earphones: once press, twice down, three times up, hold for the mic; or taught per side on the first screen (`Taps.kt`), since
+  Bluetooth does not tell which side was tapped.
 - A finger tap on the headset presses what is looked at (`Knock.kt`): a short jolt in the accelerometer with quiet around it.
 - The first screen shows what reached the app the last time (taps, headset keys, hands), to find what fails on a phone.
 - Volume up, and the button of Bluetooth earphones or a small remote presses what is looked at; their next and previous scroll (`Headset.kt`).

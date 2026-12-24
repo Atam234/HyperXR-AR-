@@ -12,6 +12,8 @@ class Prefs(c: Context) {
     var size: Float get() = p.getFloat("size", 1f); set(v) = p.edit().putFloat("size", v.coerceIn(0.7f, 1.4f)).apply()
     /** Signs of the hand press and scroll. Off: they cost a lot of time on a small phone. */
     var signs: Boolean get() = p.getBoolean("signs", false); set(v) = p.edit().putBoolean("signs", v).apply()
+    /** What the taps on the earphones do, see [TapReader.learn]. */
+    var taps: String get() = p.getString("taps", "")!!; set(v) = p.edit().putString("taps", v).apply()
     var report: String get() = p.getString("report", "")!!; set(v) = p.edit().putString("report", v).apply()
     var asked: Boolean get() = p.getBoolean("asked", false); set(v) = p.edit().putBoolean("asked", v).apply()
     /** Videos the user picked: "uri\ttitle", newest first. */

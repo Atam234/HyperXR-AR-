@@ -118,10 +118,31 @@ class ClearTest {
         see(Sign.TWO, 6); assertEquals(listOf(1, 1, -1), got); assertFalse(l.holding)
     }
 
-    @Test fun theHeadsetButtonPressesOnce() {
-        for (c in listOf(79, 85, 126, 127, 86)) assertEquals(Tap.PRESS, Headset.of(c))   // hook, play/pause, play, pause, stop
-        assertEquals(Tap.NEXT, Headset.of(87)); assertEquals(Tap.BACK, Headset.of(88)); assertEquals(null, Headset.of(24))
-        val o = Headset.Once(); assertTrue(o.ok(1000)); assertFalse(o.ok(1100)); assertTrue(o.ok(1400))
+    /** Signals for taps given as (down, up) times in ms. */
+    private fun signals(vararg taps: Pair<Long, Long>, name: String = "TAP"): List<String> {
+        val out = ArrayList<String>(); var now = 0L; val todo = ArrayList<Pair<Long, () -> Unit>>()
+        val r = TapReader({ ms, f -> todo += now + ms to f }) { out += it }
+        for ((d, u) in taps) { todo += d to { r.down(name, d) }; todo += u to { r.up(name) } }
+        while (todo.isNotEmpty()) { val n = todo.minByOrNull { it.first }!!; todo.remove(n); now = n.first; n.second() }
+        return out
+    }
+
+    @Test fun tapsOnTheEarphonesAreCounted() {
+        assertEquals(listOf("TAP"), signals(0L to 50L)); assertEquals(listOf("TAPx2"), signals(0L to 50L, 300L to 350L))
+        assertEquals(listOf("TAPx3"), signals(0L to 50L, 300L to 350L, 600L to 650L)); assertEquals(listOf("TAP_HOLD"), signals(0L to 1500L))
+        assertEquals(listOf("TAP", "TAP"), signals(0L to 50L, 1000L to 1050L)); assertEquals("two codes", listOf("TAP"), signals(0L to 20L, 40L to 60L))
+        assertEquals(listOf("NEXT"), signals(0L to 50L, name = "NEXT"))
+        for (c in listOf(79, 85, 126, 127, 86)) assertEquals("TAP", TapReader.name(c))
+        assertEquals("NEXT", TapReader.name(87)); assertEquals("PREVIOUS", TapReader.name(88)); assertEquals(null, TapReader.name(24))
+    }
+
+    @Test fun leftAndRightAreLearned() {
+        // each side sends its own signals
+        val m = TapReader.learn("PREVIOUS", "VOLUME_DOWN", "VOICE", "TAP")
+        assertEquals(mapOf("TAP" to Tap.PRESS, "PREVIOUS" to Tap.UP, "VOLUME_DOWN" to Tap.DOWN, "VOICE" to Tap.MIC), m)
+        assertEquals(m, TapReader.read(TapReader.write(m))); assertEquals(emptyMap<String, Tap>(), TapReader.read(""))
+        // both sides send the same: pressing stays
+        assertEquals(mapOf("TAP" to Tap.PRESS, "PREVIOUS" to Tap.DOWN), TapReader.learn("TAP", "PREVIOUS", null, "TAP"))
     }
 
     /** Taps found in [ms] of acceleration [f] (added to gravity), read [hz] times a second with a little noise. */

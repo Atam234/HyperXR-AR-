@@ -3,6 +3,7 @@ package com.hypermagic.clear
 import android.view.MotionEvent
 import android.view.KeyEvent
 import android.os.Looper
+import android.os.SystemClock
 import android.os.Handler
 import android.Manifest
 import android.app.Activity
@@ -35,7 +36,36 @@ class MainActivity : Activity() {
     private val headset by lazy { Headset(this, Handler(Looper.getMainLooper())) { tell() } }
     /** Shows at once whether the headset's button reaches the app, before the phone goes into the viewer. */
     private fun tell() {
-        heard?.text = if (headset.count > 0) "✓ Headset button works (${headset.heard}, ${headset.count})" else "Press your Bluetooth headset's button now to test it"
+        heard?.text = if (step >= 0) "${step + 1} of 4: " + STEPS[step]
+            else done.ifEmpty { if (headset.count > 0) "✓ Headset works (${headset.heard}, ${headset.count})" else "Press your Bluetooth headset's button now to test it" }
+        teachButton?.text = if (step >= 0) "Nothing happens? Skip this one" else "Set up left and right earphone"
+    }
+    private var teachButton: Button? = null
+    private var step = -1; private var done = ""
+    private val shown = arrayOfNulls<String>(4)
+    /** The earphones do not say which side was tapped: the user taps each once, and the signals are remembered. */
+    private fun teach() {
+        if (step >= 0) { next(null); return }
+        step = 0; done = ""; shown.fill(null); headset.teach = { next(it) }; tell()
+    }
+    private var stepAt = 0L
+    private fun next(signal: String?) {
+        // the end of the tap before
+        if (signal != null && SystemClock.uptimeMillis() - stepAt < 700) return
+        stepAt = SystemClock.uptimeMillis()
+        shown[step++] = signal
+        if (step == 4) {
+            step = -1; headset.teach = null
+            val m = TapReader.learn(shown[0], shown[1], shown[2], shown[3])
+            prefs.taps = TapReader.write(m); headset.learned = m
+            done = summary(m)
+        }
+        tell()
+    }
+    private fun summary(m: Map<String, Tap>): String {
+        fun line(what: String, sig: String?, t: Tap, other: String) = if (sig != null && m[sig] == t) "✓ $what\n" else if (sig == null) "✗ $what: your phone or earphones kept this tap. $other\n" else "✗ $what: same signal as another tap. $other\n"
+        return line("Left once: scroll up", shown[0], Tap.UP, "Tap three times instead") + line("Left twice: scroll down", shown[1], Tap.DOWN, "Use the Down button") +
+            line("Left hold: type mic", shown[2], Tap.MIC, "Use the Type mic button") + line("Right once: press", shown[3], Tap.PRESS, "Tap the VR headset with a finger")
     }
     override fun onResume() {
         super.onResume(); headset.start(); tell()
@@ -70,8 +100,9 @@ class MainActivity : Activity() {
             startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("video/*").addCategory(Intent.CATEGORY_OPENABLE), PICK)
         }
         heard = text("", 17f, ACCENT, 18)
+        teachButton = button("", false, 10) { teach() }
         report = text("", 13f, DIM, 14)
-        text("Press Start AR and put the phone in the headset.\n\nPRESS: look at a button, then press the button of your Bluetooth headset, or tap the side of the VR headset once with a finger.\n\nMOVE THE WINDOW: press Move, look where you want it, press again. It stays there.", 15f, DIM, 14)
+        text("Press Start AR and put the phone in the headset.\n\nPRESS: look at a button, then press the button of your Bluetooth headset, or tap the side of the VR headset once with a finger.\n\nEARPHONES: tap twice to scroll down, three times to scroll up, hold to speak and type. Set up left and right to give each side its own job.\n\nMOVE THE WINDOW: press Move, look where you want it, press again. It stays there.", 15f, DIM, 14)
         lateinit var signs: Button
         fun signsText() = "Hand signs: " + if (prefs.signs) "on" else "off"
         signs = button(signsText(), false, 14) { prefs.signs = !prefs.signs; signs.text = signsText() }
@@ -115,7 +146,7 @@ class MainActivity : Activity() {
         if (need.isEmpty() || prefs.asked && checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) { startActivity(i); return }
         start = i
         AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert).setTitle("Camera and microphone")
-            .setMessage("The camera shows your room and follows your head and hand signs. The microphone is used only after you press Voice or a mic button. Camera pictures never leave the phone.")
+            .setMessage("The camera shows your room and follows your head and hand signs. The microphone is used only after you press Voice or a mic button, or hold your earphone. Camera pictures never leave the phone.")
             .setPositiveButton("Continue") { _, _ -> prefs.asked = true; requestPermissions(need.toTypedArray(), ASK) }.show()
     }
 
@@ -141,11 +172,12 @@ class MainActivity : Activity() {
     }
 
     private companion object {
+        val STEPS = listOf("tap the LEFT earphone once", "tap the LEFT earphone twice", "hold the LEFT earphone for two seconds. If Android asks, choose HyperMagic Clear", "tap the RIGHT earphone once")
         const val PICK = 1; const val ASK = 2
         val ACCENT = Color.rgb(77, 208, 200); val CARD = Color.rgb(37, 48, 70); val DIM = Color.rgb(170, 182, 204)
         const val PRIVACY = "HyperMagic Clear has no account, no ads and no tracking, and its makers receive nothing.\n\n" +
             "Camera: shows your room and follows your head and hand signs, on the phone itself. Pictures are used at once and never saved or sent.\n\n" +
-            "Microphone: only after you press Voice, Type mic or Search mic. Your phone's speech service (usually Google) turns speech into text.\n\n" +
+            "Microphone: only after you press Voice, Type mic or Search mic, or hold your earphone for it. Your phone's speech service (usually Google) turns speech into text.\n\n" +
             "Websites: they open in Android's web view and follow their own privacy rules. Cookies stay on this phone; clear the app's data to delete them.\n\n" +
             "Videos: only the ones you pick."
     }

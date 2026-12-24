@@ -55,5 +55,18 @@
             android:resizeableActivity="false"
             android:screenOrientation="landscape"
             android:theme="@style/Theme.Clear.Ar" />
+
+        <!-- Holding a tap on Bluetooth earphones asks for a voice helper: this may be chosen for it. -->
+        <activity
+            android:name=".VoiceActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter>
+                <action android:name="android.intent.action.VOICE_COMMAND" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
     </application>
 </manifest>
