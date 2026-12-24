@@ -24,6 +24,10 @@ class HyperXRApp : Application() {
     val environments: EnvironmentRepository by lazy { EnvironmentRepository(this) }
     val xrApps: XrAppDiscovery by lazy { XrAppDiscovery(this) }
 
+    private val totalRam by lazy { com.hyperxr.diagnostics.PhoneMemory.totalBytes(this) }
+    /** This phone runs the lighter XR session (LiteProfile). */
+    val lite: Boolean get() = com.hyperxr.settings.LiteProfile.isLite(totalRam, settings.current)
+
     override fun onCreate() {
         super.onCreate()
         instance = this
@@ -34,6 +38,8 @@ class HyperXRApp : Application() {
         if (processName().endsWith(":minecraft")) return
         com.hyperxr.diagnostics.CrashReporter.install(this)
         com.hyperxr.diagnostics.NativeCrashGuard.init(this)
+        com.hyperxr.diagnostics.NativeCrashGuard.cpuOnly = lite
+        settings.addListener { com.hyperxr.diagnostics.NativeCrashGuard.cpuOnly = lite }
         // Pessoas: friends, messages and calls stay live while the app runs
         if (!processName().contains(':')) { com.hyperxr.social.Social.init(this); com.hyperxr.social.Social.start() }
     }

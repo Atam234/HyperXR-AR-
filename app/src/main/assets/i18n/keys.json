@@ -2665,5 +2665,9 @@
 "ões",
 "úüçñ€£¿¡ºª",
 "• unsafe — só pode ser concedida no app 2D, com confirmação explícita. Sem ela o pacote roda no sandbox.",
-"‹ Loja"
+"‹ Loja",
+"Modo leve automático",
+"Em celulares com até 4 GB de RAM: menos resolução, câmera em 720p e mãos na CPU",
+"Início seguro",
+"O modo XR fechou sozinho ao iniciar: abre sem câmera e sem mãos. Desligue para tentar tudo de novo"
 ]

@@ -2050,5 +2050,9 @@
 "• unsafe — só pode ser concedida no app 2D, com confirmação explícita. Sem ela o pacote roda no sandbox.": "• unsafe — can only be granted in the 2D app, with explicit confirmation. Without it the package runs in the sandbox.",
 "‹ Loja": "‹ Store",
 "Faça uma arminha com a mão, o indicador apontando para cima. Feche o indicador, leve a mão até onde quer o menu e abra o indicador: o menu em círculo abre ali (voltar, recentralizar, teclado, voz, captura, biblioteca e janelas). Aponte para a opção e feche o indicador de novo para escolher.": "Make a finger gun with the index pointing up. Close the index, take your hand where you want the menu and open the index: the circular menu opens there (back, recenter, keyboard, voice, capture, library and windows). Point at an option and close the index again to choose it.",
-"Menu rápido": "Quick menu"
+"Menu rápido": "Quick menu",
+"Modo leve automático": "Automatic lite mode",
+"Em celulares com até 4 GB de RAM: menos resolução, câmera em 720p e mãos na CPU": "On phones with up to 4 GB of RAM: lower resolution, 720p camera and hands on the CPU",
+"Início seguro": "Safe start",
+"O modo XR fechou sozinho ao iniciar: abre sem câmera e sem mãos. Desligue para tentar tudo de novo": "XR closed by itself while starting: it opens without the camera and hands. Turn off to try everything again"
 }

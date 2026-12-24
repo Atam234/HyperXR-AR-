@@ -2050,5 +2050,9 @@
 "• unsafe — só pode ser concedida no app 2D, com confirmação explícita. Sem ela o pacote roda no sandbox.": "• unsafe — даётся только в 2D-приложении с явным подтверждением. Без него пакет работает в песочнице.",
 "‹ Loja": "‹ Магазин",
 "Faça uma arminha com a mão, o indicador apontando para cima. Feche o indicador, leve a mão até onde quer o menu e abra o indicador: o menu em círculo abre ali (voltar, recentralizar, teclado, voz, captura, biblioteca e janelas). Aponte para a opção e feche o indicador de novo para escolher.": "Сделайте «пистолет» рукой, указательный палец вверх. Согните указательный, поднесите руку туда, где нужно меню, и разогните палец: там откроется круговое меню (назад, центрировать, клавиатура, голос, снимок, библиотека и окна). Наведите палец на пункт и снова согните, чтобы выбрать.",
-"Menu rápido": "Быстрое меню"
+"Menu rápido": "Быстрое меню",
+"Modo leve automático": "Автоматический облегчённый режим",
+"Em celulares com até 4 GB de RAM: menos resolução, câmera em 720p e mãos na CPU": "На телефонах с ОЗУ до 4 ГБ: ниже разрешение, камера 720p, руки на процессоре",
+"Início seguro": "Безопасный запуск",
+"O modo XR fechou sozinho ao iniciar: abre sem câmera e sem mãos. Desligue para tentar tudo de novo": "XR закрылся сам при запуске: открывается без камеры и рук. Выключите, чтобы попробовать всё снова"
 }

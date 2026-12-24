@@ -102,7 +102,7 @@ class PassthroughEnhancer(private val context: Context) {
         }
         for ((label, name) in tries) {
             val step = "enhance:$label"
-            if (com.hyperxr.diagnostics.NativeCrashGuard.blocked(step)) continue
+            if (com.hyperxr.diagnostics.NativeCrashGuard.blockedModel(step, accelerator = true)) continue
             try {
                 val opts = Interpreter.Options()
                 when (name) {
@@ -122,7 +122,7 @@ class PassthroughEnhancer(private val context: Context) {
                 }
                 // a delegate that takes the model but runs it slowly is no better than none
                 val t0 = System.nanoTime()
-                modelIn.rewind(); modelOut.rewind(); i.run(modelIn, modelOut)
+                com.hyperxr.diagnostics.NativeCrashGuard.run(step) { modelIn.rewind(); modelOut.rewind(); i.run(modelIn, modelOut) }
                 val ms = (System.nanoTime() - t0) / 1e6f
                 if (ms > 120f) { Diagnostics.log("Enhance: $label too slow (${ms.toInt()} ms)"); i.close(); closeDelegates(); continue }
                 interpreter = i; device = label

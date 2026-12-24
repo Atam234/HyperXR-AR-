@@ -24,6 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hyperxr.capabilities.XrModeResolver
+import com.hyperxr.diagnostics.NativeCrashGuard
 import com.hyperxr.handtracking.HandTrackingService
 import com.hyperxr.joycon.JoyConManager
 import com.hyperxr.launcher.BuiltinApps
@@ -170,6 +171,9 @@ fun PerformanceSection(a: MainActivity) {
         ToggleRow("Modo de desempenho sustentado", p.sustainedPerformanceMode, caps.sustainedPerformance.detail.ifEmpty { "Evita picos que causam throttling" }) { v -> a.update { it.copy(performance = it.performance.copy(sustainedPerformanceMode = v)) } }
         ToggleRow("Resolução dinâmica", p.dynamicResolution) { v -> a.update { it.copy(performance = it.performance.copy(dynamicResolution = v)) } }
         ToggleRow("Reagir ao aquecimento", p.thermalThrottleAware) { v -> a.update { it.copy(performance = it.performance.copy(thermalThrottleAware = v)) } }
+        ToggleRow("Modo leve automático", p.autoLiteMode, "Em celulares com até 4 GB de RAM: menos resolução, câmera em 720p e mãos na CPU") { v -> a.update { it.copy(performance = it.performance.copy(autoLiteMode = v)) } }
+        var safe by remember { mutableStateOf(NativeCrashGuard.blocked(NativeCrashGuard.XR_START)) }
+        if (safe) ToggleRow("Início seguro", true, "O modo XR fechou sozinho ao iniciar: abre sem câmera e sem mãos. Desligue para tentar tudo de novo") { NativeCrashGuard.reset(); safe = false }
         ToggleRow("Modo de baixa latência", p.lowLatencyMode) { v -> a.update { it.copy(performance = it.performance.copy(lowLatencyMode = v)) } }
         SliderRow("Inferências de mão por segundo", p.handInferenceHz.toFloat(), 10f..60f, { "%.0f Hz".format(it) }, steps = 9) { v -> a.update { it.copy(performance = it.performance.copy(handInferenceHz = v.toInt())) } }
     }

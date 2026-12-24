@@ -19,8 +19,8 @@ android {
         applicationId = "com.hypermagic"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "0.4.0"
+        versionCode = 6
+        versionName = "0.4.1"
         // -PhxAbi=arm64-v8a builds a phone-only APK (x86_64 is for emulators); -PhxAbi=armeabi-v7a
         // the APK for phones with a 32-bit Android (they refuse an arm64-only APK as "invalid package")
         ndk { abiFilters += hxAbis }
@@ -64,9 +64,10 @@ android {
     }
 
     // Compressed native libs: GeckoView's libxul alone is ~150 MB uncompressed.
+    // (never list "so" in noCompress below: that stored them all uncompressed)
     packaging { jniLibs { useLegacyPackaging = true } }
     // MediaPipe memory-maps the model from the APK: it must be stored uncompressed.
-    androidResources { noCompress += listOf("task", "so", "tflite", "onnx") }
+    androidResources { noCompress += listOf("task", "tflite", "onnx") }
 
     sourceSets["main"].assets.srcDir(layout.buildDirectory.dir("generated/hyperx-assets"))
     testOptions { unitTests.isReturnDefaultValues = true; unitTests.isIncludeAndroidResources = true }

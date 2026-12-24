@@ -70,6 +70,8 @@ data class PerformanceSettings(
     val thermalThrottleAware: Boolean = true,
     val handInferenceHz: Int = 30,
     val lowLatencyMode: Boolean = true,
+    /** Phones with little RAM run a lighter XR session ([LiteProfile]); off = everything as chosen. */
+    val autoLiteMode: Boolean = true,
 )
 
 @Serializable
