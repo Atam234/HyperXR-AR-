@@ -20,6 +20,7 @@ object I18n {
     private var phrases: Map<String, List<String>> = emptyMap()
     private val cache = HashMap<String, String>()
     private val SEPARATORS = listOf("\n", "  ·  ", " • ", " · ", " — ", ": ", " | ", "  ")
+    private val NUMBERED = Regex("""(\d+\. )(.+)""", RegexOption.DOT_MATCHES_ALL)
     private val HOLE = Regex("""\{(\d+)\}""")
 
     /** Switches to [code] with its [table] (Portuguese text -> translation); "pt" or an empty table turns translation off. */
@@ -83,6 +84,8 @@ object I18n {
             if (inner !== core && inner != core) return s.substring(0, s.indexOf(core)) + inner + s.substring(s.indexOf(core) + core.length)
         }
         matchPattern(core)?.let { return it }
+        // numbered steps: "2. Permissões"
+        NUMBERED.matchEntire(core)?.let { m -> val rest = translate(m.groupValues[2], depth + 1); if (rest != m.groupValues[2]) return m.groupValues[1] + rest }
         for (end in listOf("…", ":", ".", "!", "?")) if (core.endsWith(end) && core.length > end.length) {
             exact[core.dropLast(end.length)]?.let { return it + end }
         }

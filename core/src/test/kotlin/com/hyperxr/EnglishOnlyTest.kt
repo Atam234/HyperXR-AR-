@@ -75,6 +75,8 @@ class EnglishOnlyTest {
 
     @Test fun noTextIsLeftInPortuguese() {
         I18n.use("en", table)
+        // single lower-case words look like ids to the scan below; these are shown as values
+        for (w in listOf("desconhecido", "conectado", "concedida", "ausente", "nenhum", "falhou", "parado")) assertTrue(w, I18n.t(w) != w)
         val english = table.values.flatMap { words(it) }.toSet()
         val portuguese = table.keys.flatMap { words(it) }.toSet() - english - setOf("mm", "km", "gl")
         val accents = Regex("[ãõçáéíóúâêôà]", RegexOption.IGNORE_CASE)
