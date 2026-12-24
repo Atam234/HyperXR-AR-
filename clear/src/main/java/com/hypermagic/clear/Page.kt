@@ -122,8 +122,40 @@ class Page(private val a: Activity, private val say: (String) -> Unit, private v
         show?.window?.decorView?.dispatchTouchEvent(e); e.recycle()
     }
 
-    fun scroll(down: Boolean) = js("(function(d){var e=document.elementFromPoint(innerWidth/2,innerHeight/2);while(e&&e!==document.body){var o=getComputedStyle(e).overflowY;" +
-        "if((o==='auto'||o==='scroll')&&e.scrollHeight>e.clientHeight){e.scrollBy({top:d,behavior:'smooth'});return;}e=e.parentElement;}scrollBy({top:d,behavior:'smooth'});})((${if (down) 1 else -1})*innerHeight*0.7)")
+    private var swiping = false
+    /**
+     * Next or back: the swipe a finger makes, which every page understands, feeds and short videos alike.
+     * A page that did not move is scrolled by script, and one that still did not gets an arrow key.
+     */
+    fun scroll(down: Boolean) {
+        val v = web ?: return
+        if (swiping) return
+        swiping = true
+        v.evaluateJavascript(WHERE) { before ->
+            val t = SystemClock.uptimeMillis(); val x = w * 0.5f; val from = h * if (down) 0.84f else 0.18f; val way = h * 0.66f * if (down) -1 else 1
+            touch(MotionEvent.ACTION_DOWN, x, from, t, t)
+            val steps = 14
+            // slower towards the end: far enough for the next video, but a feed does not fly away
+            for (i in 1..steps) v.postDelayed({
+                val k = i / steps.toFloat(); val y = from + way * (1 - (1 - k) * (1 - k))
+                touch(MotionEvent.ACTION_MOVE, x, y, t, SystemClock.uptimeMillis())
+                if (i == steps) touch(MotionEvent.ACTION_UP, x, y, t, SystemClock.uptimeMillis())
+            }, i * 18L)
+            v.postDelayed({
+                ifStill(before) {
+                    js("(function(d){var e=document.elementFromPoint(innerWidth/2,innerHeight/2);while(e&&e!==document.body){var o=getComputedStyle(e).overflowY;" +
+                        "if((o==='auto'||o==='scroll')&&e.scrollHeight>e.clientHeight){e.scrollBy({top:d,behavior:'smooth'});return;}e=e.parentElement;}scrollBy({top:d,behavior:'smooth'});})((${if (down) 1 else -1})*innerHeight*0.7)")
+                    v.postDelayed({ ifStill(before) { field { if (it.isEmpty()) key(if (down) KeyEvent.KEYCODE_DPAD_DOWN else KeyEvent.KEYCODE_DPAD_UP) } }; swiping = false }, 500)
+                }
+                v.postDelayed({ swiping = false }, 600)
+            }, 750)
+        }
+        v.postDelayed({ swiping = false }, 2500)
+    }
+    private fun ifStill(before: String?, then: () -> Unit) { web?.evaluateJavascript(WHERE) { if (it == before) then() } }
+
+    /** Fullscreen video: a few seconds on or back. */
+    fun skip(on: Boolean) = js("(function(){var l=[].slice.call(document.querySelectorAll('video')),v=l.filter(function(e){return !e.paused})[0]||l[0];if(v)v.currentTime+=${if (on) 10 else -10};})()")
 
     fun hardwareKey(e: KeyEvent) { web?.dispatchKeyEvent(e) }
     fun type(text: String) = js("(function(t){var e=document.activeElement;if(!e)return;if(!document.execCommand('insertText',false,t)&&'value' in e){e.value+=t;e.dispatchEvent(new Event('input',{bubbles:true}));}})(${JSONObject.quote(text)})")
@@ -146,6 +178,9 @@ class Page(private val a: Activity, private val say: (String) -> Unit, private v
         val v = web ?: return done(null)
         v.evaluateJavascript("(function(){$FIND;return hxFind($q);})()") { r -> done(runCatching { JSONObject(r) }.getOrNull()) }
     }
+    /** Where the page is: everything that scrolls under the middle, what is there, and where the video in view is. */
+    private val WHERE = "(function(){var r=[location.href,Math.round(scrollY)],e=document.elementFromPoint(innerWidth/2,innerHeight/2),c=e;while(e){r.push(Math.round(e.scrollTop));e=e.parentElement;}" +
+        "if(c)r.push(Math.round(c.getBoundingClientRect().top));[].forEach.call(document.querySelectorAll('video'),function(v){var b=v.getBoundingClientRect();if(b.bottom>0&&b.top<innerHeight)r.push(Math.round(b.top),v.currentSrc);});return r.join('|');})()"
     private val FIND by lazy { a.assets.open("find.js").bufferedReader().use { it.readText() } }
     private fun js(s: String) { web?.evaluateJavascript(s, null) }
 

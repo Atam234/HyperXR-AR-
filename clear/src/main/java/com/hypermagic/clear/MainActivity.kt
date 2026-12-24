@@ -49,7 +49,7 @@ class MainActivity : Activity() {
         button("Play a video from this phone", false) {
             startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("video/*").addCategory(Intent.CATEGORY_OPENABLE), PICK)
         }
-        text("Press Start AR, then put the phone in the headset with its back camera uncovered.\n\nLook at a button, then show 👍 to press it.\n\nTo move the window, show the inside of your open hand 🖐 and hold it still for a second. Move your hand, then lower it: the window stays there.", 15f, DIM, 14)
+        text("Press Start AR, then put the phone in the headset with its back camera uncovered.\n\nLook at a button, then press the button of your Bluetooth headset, or show 👍 to the camera.\n\nPress the headset's button twice for the next video, if your headset has that.\n\nYouTube, TikTok and other pages: ☝ one finger is next or down, ✌ two fingers is back or up. Keep the sign up to go on.\n\nTo move the window, show the inside of your open hand 🖐 and hold it still for a second. Move your hand, then lower it: the window stays there.", 15f, DIM, 14)
 
         text("Headset", 18f, top = 28)
         val now = ViewerCatalog.byId(prefs.viewer) ?: ViewerCatalog.all.first()

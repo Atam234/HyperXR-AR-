@@ -79,7 +79,8 @@ class ClearTest {
         val got = photos.map { (n, a, b) -> n to Signs.read(a, b) }
         println(got)
         assertEquals(Sign.LIKE, got.first { it.first == "thumb_up" }.second)
-        for (n in listOf("fist", "victory", "pointing_up", "woman_hands")) assertTrue("$n $got", got.filter { it.first == n }.all { it.second == Sign.OTHER })
+        for (n in listOf("fist", "woman_hands")) assertTrue("$n $got", got.filter { it.first == n }.all { it.second == Sign.OTHER })
+        assertEquals(Sign.ONE, got.first { it.first == "pointing_up" }.second); assertEquals(Sign.TWO, got.first { it.first == "victory" }.second)
         // in each of these pictures one hand points up and one down: only the raised one is a palm
         for (n in listOf("left_hands", "right_hands")) assertEquals("$n $got", setOf(Sign.PALM, Sign.OTHER), got.filter { it.first == n }.map { it.second }.toSet())
     }
@@ -105,6 +106,22 @@ class ClearTest {
         see(Sign.LIKE, 20); assertEquals(1, n)
         see(Sign.OTHER, 1); see(Sign.LIKE, 3); assertEquals(1, n)                       // a flicker is not a second press
         see(Sign.OTHER, 5); see(Sign.OK, 3); assertEquals(2, n)
+    }
+
+    @Test fun fingersScrollAndRepeatWhileHeld() {
+        val l = SignLogic(); val got = ArrayList<Int>()
+        fun see(s: Sign, times: Int) = repeat(times) { assertFalse(l.update(s, 100f)); if (l.scroll != 0) got += l.scroll }
+        see(Sign.ONE, 2); see(Sign.OTHER, 5); assertEquals(0, got.size)              // a glimpse does nothing
+        see(Sign.ONE, 10); assertEquals(listOf(1), got)
+        see(Sign.NONE, 1); see(Sign.ONE, 5); assertEquals(listOf(1), got)            // one missed look is not a new sign
+        see(Sign.ONE, 12); assertEquals(listOf(1, 1), got)                           // held: it goes on
+        see(Sign.TWO, 6); assertEquals(listOf(1, 1, -1), got); assertFalse(l.holding)
+    }
+
+    @Test fun theHeadsetButtonPressesOnce() {
+        for (c in listOf(79, 85, 126, 127, 86)) assertEquals(Tap.PRESS, Headset.of(c))   // hook, play/pause, play, pause, stop
+        assertEquals(Tap.NEXT, Headset.of(87)); assertEquals(Tap.BACK, Headset.of(88)); assertEquals(null, Headset.of(24))
+        val o = Headset.Once(); assertTrue(o.ok(1000)); assertFalse(o.ok(1100)); assertTrue(o.ok(1400))
     }
 
     @Test fun aSureSignPressesAtOnce() {

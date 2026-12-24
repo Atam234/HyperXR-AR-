@@ -23,7 +23,7 @@ import kotlin.math.hypot
  * Finds one hand in the small camera picture and reads its sign, on the phone itself. It works on
  * its own thread, below the drawing, and only looks a few times a second while there is no hand.
  */
-class Hands(private val context: Context, private val head: Head, private val onPress: () -> Unit, private val onFail: () -> Unit) {
+class Hands(private val context: Context, private val head: Head, private val onPress: () -> Unit, private val onScroll: (down: Boolean) -> Unit, private val onFail: () -> Unit) {
     /** Where an open palm points in the room: direction and height like [Area]. */
     class Palm(val a: Float, val y: Float)
     @Volatile var palm: Palm? = null; private set
@@ -42,6 +42,9 @@ class Hands(private val context: Context, private val head: Head, private val on
 
     /** Test builds: the 21 points of a hand (image x y, world x y z) instead of finding them; empty = no hand. */
     @Volatile var points: Pair<FloatArray, FloatArray>? = null
+
+    /** The hand or its sign changed. */
+    @Volatile var onChange: () -> Unit = {}
 
     private val thread = HandlerThread("hands", 2).apply { start() }
     private val handler = Handler(thread.looper)
@@ -98,7 +101,7 @@ class Hands(private val context: Context, private val head: Head, private val on
         points?.let { return read(it.first.takeIf { p -> p.size == 42 }, it.second, w, h, tan, t0) }
         val m = marker ?: GestureRecognizer.createFromOptions(context, GestureRecognizer.GestureRecognizerOptions.builder()
             .setBaseOptions(BaseOptions.builder().setModelAssetPath("models/hand_signs.task").setDelegate(Delegate.CPU).build())
-            .setRunningMode(RunningMode.VIDEO).setNumHands(1).setMinHandDetectionConfidence(0.4f).build()).also { marker = it }
+            .setRunningMode(RunningMode.VIDEO).setNumHands(1).setMinHandDetectionConfidence(0.4f).setMinHandPresenceConfidence(0.4f).setMinTrackingConfidence(0.4f).build()).also { marker = it }
         stamp = maxOf(stamp + 1, t0)
         val image = ByteBufferImageBuilder(rgb!!, w, h, MPImage.IMAGE_FORMAT_RGB).build()
         val r = m.recognizeForVideo(image, stamp)
@@ -124,10 +127,13 @@ class Hands(private val context: Context, private val head: Head, private val on
             val xy = FloatArray(42) { if (it % 2 == 0) p[it] else p[it] * asp }
             val shape = Signs.read(xy, world)
             // Google's trained signs and the shape of the hand: either is enough, both together are sure
-            sure = name == "Thumb_Up" && shape == Sign.LIKE
+            // on a phone that needs long for each look, waiting for a second one feels like nothing happens
+            sure = name == "Thumb_Up" && shape == Sign.LIKE || costMs > 250f
             s = when {
                 shape == Sign.LIKE || shape == Sign.OK -> shape
                 name == "Thumb_Up" -> Sign.LIKE
+                shape == Sign.ONE || name == "Pointing_Up" -> Sign.ONE
+                shape == Sign.TWO || name == "Victory" -> Sign.TWO
                 shape == Sign.PALM || name == "Open_Palm" -> if (side == null || Signs.inside(xy, side == "Right")) Sign.PALM else Sign.OTHER
                 else -> Sign.OTHER
             }
@@ -137,8 +143,10 @@ class Hands(private val context: Context, private val head: Head, private val on
             // the hand moves by itself: the head tracking must not follow it
             head.ignore((0..20).let { i -> floatArrayOf(i.minOf { p[it * 2] } - 0.05f, i.minOf { p[it * 2 + 1] } - 0.05f, i.maxOf { p[it * 2] } + 0.05f, i.maxOf { p[it * 2 + 1] } + 0.05f) })
         }
-        sign = s
+        val before = sign; sign = s
+        if (before != s) onChange()
         if (logic.update(s, dt, sure, x, y)) onPress()
+        if (logic.scroll != 0) onScroll(logic.scroll > 0)
         grip = logic.grip
         if (!logic.holding) palm = null
         else if (s == Sign.PALM) palm = Palm(x, y)

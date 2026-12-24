@@ -5,7 +5,7 @@ import kotlin.math.hypot
 import kotlin.math.sqrt
 
 /** What a hand says. */
-enum class Sign { NONE, OTHER, LIKE, OK, PALM }
+enum class Sign { NONE, OTHER, LIKE, OK, PALM, ONE, TWO }
 
 /**
  * Reads hand signs from the 21 points of a hand: [image] x,y pairs (y down, both in the same unit)
@@ -41,6 +41,11 @@ object Signs {
         val others = rest.count { open(it) }
         // 👌: thumb and first finger touch, the others are open and up
         if (others >= 2 && d(4, 8) < 0.38f * palm && d(0, 8) < 0.85f * d(0, 12) && y(0) - y(12) > 0.4f * size) return Sign.OK
+        // ☝ and ✌: one or two fingers straight up, the others shut
+        if (open(5) && shut(13) && shut(17) && y(5) - y(8) > abs(x(5) - x(8)) * 1.2f) {
+            if (shut(9)) return Sign.ONE
+            if (open(9) && y(9) - y(12) > abs(x(9) - x(12)) * 1.2f) return Sign.TWO
+        }
         // an open hand held up
         if (others == 3 && open(5) && d(4, 8) > 0.6f * palm && y(0) - y(12) > abs(x(0) - x(12)) * 1.2f) return Sign.PALM
         return Sign.OTHER
@@ -48,13 +53,16 @@ object Signs {
 }
 
 /**
- * Signs over time. A press happens once per 👍 or 👌. The window is only taken hold of on purpose:
+ * Signs over time. A press happens once per 👍 or 👌. ☝ and ✌ scroll, again and again while they are held. The window is only taken hold of on purpose:
  * the inside of an open hand, held still for a second; then it stays with the hand until it is lowered.
  */
 class SignLogic {
     var holding = false; private set
     /** How far the open hand is on its way to take hold, 0 to 1. */
     var grip = 0f; private set
+    /** What the last look asks for: 1 = next (☝), -1 = back (✌), 0 = nothing. */
+    var scroll = 0; private set
+    private var finger = Sign.NONE; private var fingerMs = 0f; private var fingerNext = FIRST; private var noFingerMs = 0f
     private var pressMs = -1f; private var awayMs = 1e6f; private var ready = true
     private var palmMs = 0f; private var noPalmMs = 0f; private var px = 0f; private var py = 0f
 
@@ -66,6 +74,17 @@ class SignLogic {
             pressMs = if (pressMs < 0f) 0f else pressMs + dtMs; awayMs = 0f
             if (ready && (sure || pressMs > 0f)) { fire = true; ready = false }
         } else { pressMs = -1f; awayMs += dtMs; if (awayMs >= 350f) ready = true }
+
+        scroll = 0
+        if (s == Sign.ONE || s == Sign.TWO) {
+            noFingerMs = 0f
+            if (s != finger) { finger = s; fingerMs = 0f; fingerNext = FIRST } else fingerMs += dtMs
+            if (fingerMs >= fingerNext) { scroll = if (s == Sign.ONE) 1 else -1; fingerNext = fingerMs + AGAIN }
+        } else {
+            noFingerMs += dtMs
+            // a look that missed the sign does not start it over; another sign does
+            if (press || noFingerMs >= 400f) finger = Sign.NONE
+        }
 
         if (s == Sign.PALM) {
             val still = abs(x - px) < 0.07f && abs(y - py) < 0.07f
@@ -80,5 +99,10 @@ class SignLogic {
         grip = if (holding) 1f else (palmMs / HOLD).coerceIn(0f, 1f)
         return fire
     }
-    private companion object { const val HOLD = 1000f }
+    private companion object { 
+        const val HOLD = 1000f
+        /** A hand on its way to 👍 may point for a moment. */
+        const val FIRST = 250f
+        const val AGAIN = 1800f
+    }
 }

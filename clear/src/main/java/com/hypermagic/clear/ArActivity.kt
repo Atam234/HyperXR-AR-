@@ -49,6 +49,7 @@ class ArActivity : Activity() {
     private lateinit var head: Head
     private lateinit var eye: Eye
     private lateinit var hands: Hands
+    private lateinit var headset: Headset
     private lateinit var gl: GLSurfaceView
     private lateinit var renderer: Renderer
     private lateinit var page: Page
@@ -76,7 +77,9 @@ class ArActivity : Activity() {
         prefs = Prefs(this); size = prefs.size; view = if (checkSelfPermission(android.Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED) 0 else 2
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         if (Build.VERSION.SDK_INT >= 28) window.attributes = window.attributes.apply { layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES }
-        head = Head(this, debuggable && intent.getBooleanExtra("cam", false)); hands = Hands(this, head, { signed = true }) { ui.post { say("Hand signs do not work on this phone. Use the headset's button or touch the screen") } }; eye = Eye(this, head, hands); voice = Voice(this)
+        head = Head(this, debuggable && intent.getBooleanExtra("cam", false)); hands = Hands(this, head, { signed = true }, { down -> signAt = SystemClock.uptimeMillis(); ui.post { flick(down) } }) { ui.post { say("Hand signs do not work on this phone. Use the headset's button or touch the screen") } }; eye = Eye(this, head, hands); voice = Voice(this)
+        hands.onChange = { ui.post { showHand() } }
+        headset = Headset(this, ui) { when (it) { Tap.PRESS -> pressed = true; Tap.NEXT -> { signAt = SystemClock.uptimeMillis(); flick(true) }; Tap.BACK -> { signAt = SystemClock.uptimeMillis(); flick(false) } } }
         page = Page(this, ::say) { on -> theater = on; bar() }
         movie = Movie(this, { aspect = movie.aspect; bar() }, ::say)
         scene.items += listOf(home, dock, keys)
@@ -128,13 +131,14 @@ class ArActivity : Activity() {
         head.rotation = d?.rotation ?: 1; scene.turned = head.rotation == 3
         // back after a while: the window waits in its place; only if the room is not recognised does it come to you
         if (placing.done && head.byCamera && head.frames > 0) { head.lose(); returned = SystemClock.uptimeMillis() } else { placing = Placing(); placeA = 0f; placeY = 0f }
-        head.start(); gl.onResume(); page.resume()
+        head.start(); gl.onResume(); page.resume(); headset.start()
+        ui.postDelayed({ if (resumed && headset.connected && note.isEmpty()) say("Headset connected: its button presses what you look at") }, 4000)
         cameraTexture?.let { eye.start(it, view < 2) }
         ui.postDelayed({ eye.error?.let { say(it) } }, 6000)
         lastUsed = SystemClock.uptimeMillis()
     }
     override fun onPause() {
-        resumed = false; voice.cancel(); movie.play(false); page.pause()
+        resumed = false; headset.stop(); voice.cancel(); movie.play(false); page.pause()
         eye.stop(); head.stop(); gl.onPause()
         super.onPause()
     }
@@ -182,7 +186,7 @@ class ArActivity : Activity() {
     // where the window was put, away from straight ahead
     @Volatile private var placeA = 0f; @Volatile private var placeY = 0f
     private var held = false; private var gripA = 0f; private var gripY = 0f
-    private var signAt = 0L; @Volatile private var returned = 0L
+    @Volatile private var signAt = 0L; @Volatile private var returned = 0L
 
     /** While an open palm is up, the window goes where the hand goes; lowered, it stays there. */
     private fun carry(dt: Float) {
@@ -340,6 +344,19 @@ class ArActivity : Activity() {
         }
     }
 
+    /** ☝ next, ✌ back: the next video or more of the page; in a full screen video, ten seconds. */
+    private fun flick(down: Boolean) {
+        if (!placing.done || typing) return
+        Log.i(TAG, "flick $down")
+        when {
+            mode == Mode.HOME -> return say("Open YouTube or TikTok first, then ☝ is next and ✌ is back")
+            mode == Mode.MOVIE -> movie.skip(if (down) 10_000 else -10_000)
+            theater -> page.skip(down)
+            else -> page.scroll(down)
+        }
+        click()
+    }
+
     private fun setView(v: Int) { view = v; eye.show(v < 2); bar() }
     private fun goHome() { run++; movie.close(); page.pause(); typing = false; mode = Mode.HOME; theater = false; drawHome(); bar() }
 
@@ -354,11 +371,21 @@ class ArActivity : Activity() {
         note = t; lastUsed = SystemClock.uptimeMillis(); bar()
         ui.removeCallbacks(quiet); ui.postDelayed(quiet, 7000)
     }
+    /** Says what the camera makes of the hand, so it is clear what to change when a sign does not work. */
+    private fun showHand() {
+        val t = if (!hands.seen) "" else when (hands.sign) {
+            Sign.LIKE, Sign.OK -> "👍 press"; Sign.ONE -> "☝ next"; Sign.TWO -> "✌ back"; Sign.PALM -> "🖐 hold still to move the window"
+            else -> "Hand seen. Show 👍 to press"
+        }
+        if (t != handNote) { handNote = t; if (note.isEmpty()) { if (t.isNotEmpty()) lastUsed = SystemClock.uptimeMillis(); bar() } }
+    }
+    private var handNote = ""
+
     private val quiet = Runnable { note = ""; bar() }
 
     private fun drawHome() {
         val cells = TILES.map { it.id to it.name } + prefs.videos.take(3).mapIndexed { i, v -> "video:$i" to v.second }
-        home.sheet.draw(Sheet.grid(cells, 3, 40f, 140f, 984f, 545f), "HyperMagic Clear", "Look at a button, then show 👍. Hold 🖐 still to move the window", big = true)
+        home.sheet.draw(Sheet.grid(cells, 3, 40f, 140f, 984f, 545f), "HyperMagic Clear", "Headset button or 👍 press     ☝ next     ✌ back     🖐 move the window", big = true)
     }
 
     private fun bar() {
@@ -369,7 +396,7 @@ class ArActivity : Activity() {
             Mode.PAGE -> listOf("home" to "Home", "back" to "Back", "up" to "Up", "down" to "Down", "mic" to "Type mic", "keys" to "Keyboard", "voice" to "Voice", v, "center" to "Center", "smaller" to "Smaller", "bigger" to "Bigger")
             Mode.MOVIE -> listOf("home" to "Home", "less" to "− 10 s", "play" to if (movie.playing) "Pause" else "Play", "more" to "+ 10 s", "voice" to "Voice", v, "center" to "Center", "smaller" to "Smaller", "bigger" to "Bigger")
         }
-        dock.sheet.draw(Sheet.grid(cells, if (mode == Mode.MOVIE) 5 else 4, 24f, 60f, 1000f, 324f), note = note, strong = lit())
+        dock.sheet.draw(Sheet.grid(cells, if (mode == Mode.MOVIE) 5 else 4, 24f, 60f, 1000f, 324f), note = note.ifEmpty { handNote }, strong = lit())
     }
 
     private fun drawKeys() {
@@ -391,8 +418,14 @@ class ArActivity : Activity() {
         return true
     }
     override fun dispatchKeyEvent(e: KeyEvent): Boolean {
+        if (headset.key(e)) return true
+        // small Bluetooth remotes and shutter buttons send the volume keys; those of the phone stay as they are
+        if ((e.keyCode == KeyEvent.KEYCODE_VOLUME_UP || e.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) && Build.VERSION.SDK_INT >= 29 && e.device?.isExternal == true) {
+            if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0) pressed = true
+            return true
+        }
         when (e.keyCode) {
-            KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_BUTTON_R1, KeyEvent.KEYCODE_BUTTON_R2, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_HEADSETHOOK -> { if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0) pressed = true; return true }
+            KeyEvent.KEYCODE_BUTTON_A, KeyEvent.KEYCODE_BUTTON_R1, KeyEvent.KEYCODE_BUTTON_R2, KeyEvent.KEYCODE_BUTTON_X, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_CAMERA -> { if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0) pressed = true; return true }
             KeyEvent.KEYCODE_BUTTON_B -> { if (e.action == KeyEvent.ACTION_DOWN) press("back"); return true }
             KeyEvent.KEYCODE_BUTTON_Y -> { if (e.action == KeyEvent.ACTION_DOWN) press("voice"); return true }
             KeyEvent.KEYCODE_BUTTON_START -> { if (e.action == KeyEvent.ACTION_DOWN) press("center"); return true }
