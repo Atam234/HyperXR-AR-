@@ -38,6 +38,9 @@ class Hands(private val context: Context, private val head: Head, private val on
     /** Test builds: a picture to look at instead of the camera's. */
     @Volatile var photo: android.graphics.Bitmap? = null
 
+    /** Test builds: the 21 points of a hand (image x y, world x y z) instead of finding them; empty = no hand. */
+    @Volatile var points: Pair<FloatArray, FloatArray>? = null
+
     private val thread = HandlerThread("hands", 5).apply { start() }
     private val handler = Handler(thread.looper)
     private var marker: HandLandmarker? = null
@@ -90,6 +93,7 @@ class Hands(private val context: Context, private val head: Head, private val on
     private fun look(w: Int, h: Int, tan: Float) {
         if (failed) return
         val t0 = SystemClock.uptimeMillis()
+        points?.let { return read(it.first.takeIf { p -> p.size == 42 }, it.second, w, h, tan, t0) }
         val m = marker ?: HandLandmarker.createFromOptions(context, HandLandmarker.HandLandmarkerOptions.builder()
             .setBaseOptions(BaseOptions.builder().setModelAssetPath("models/hand_landmarker.task").setDelegate(Delegate.CPU).build())
             .setRunningMode(RunningMode.VIDEO).setNumHands(1).setMinHandDetectionConfidence(0.5f).build()).also { marker = it }
@@ -97,29 +101,33 @@ class Hands(private val context: Context, private val head: Head, private val on
         val image = ByteBufferImageBuilder(rgb!!, w, h, MPImage.IMAGE_FORMAT_RGB).build()
         val r = m.detectForVideo(image, stamp)
         image.close()
+        val p = r.landmarks().firstOrNull(); val q = r.worldLandmarks().firstOrNull()
+        read(if (p == null || q == null) null else FloatArray(42) { if (it % 2 == 0) p[it / 2].x() else p[it / 2].y() },
+            if (q == null) FloatArray(0) else FloatArray(63) { q[it / 3].let { v -> when (it % 3) { 0 -> v.x(); 1 -> v.y(); else -> v.z() } } }, w, h, tan, t0)
+    }
+
+    /** [p]: the points in the picture, from 0 to 1; null = no hand. [world]: in metres. */
+    private fun read(p: FloatArray?, world: FloatArray, w: Int, h: Int, tan: Float, t0: Long) {
         val now = SystemClock.uptimeMillis()
         costMs += (now - t0 - costMs) * 0.2f
         val dt = if (last == 0L) 0f else (now - last).toFloat().coerceAtMost(600f); last = now
-        val points = r.landmarks().firstOrNull(); val world = r.worldLandmarks().firstOrNull()
         val asp = h.toFloat() / w
         val s: Sign
-        if (points == null || world == null) {
+        if (p == null) {
             s = Sign.NONE
             if (++misses > 2) { seen = false; head.ignore(null) }
         } else {
             misses = 0
-            val xy = FloatArray(42) { if (it % 2 == 0) points[it / 2].x() else points[it / 2].y() * asp }
-            val xyz = FloatArray(63) { world[it / 3].let { p -> when (it % 3) { 0 -> p.x(); 1 -> p.y(); else -> p.z() } } }
-            s = Signs.read(xy, xyz)
+            s = Signs.read(FloatArray(42) { if (it % 2 == 0) p[it] else p[it] * asp }, world)
             seen = true
             // the hand moves by itself: the head tracking must not follow it
-            head.ignore(floatArrayOf(points.minOf { it.x() } - 0.05f, points.minOf { it.y() } - 0.05f, points.maxOf { it.x() } + 0.05f, points.maxOf { it.y() } + 0.05f))
+            head.ignore((0..20).let { i -> floatArrayOf(i.minOf { p[it * 2] } - 0.05f, i.minOf { p[it * 2 + 1] } - 0.05f, i.maxOf { p[it * 2] } + 0.05f, i.maxOf { p[it * 2 + 1] } + 0.05f) })
         }
         sign = s
         if (logic.update(s, dt)) onPress()
         if (!logic.holding) palm = null
-        else if (s == Sign.PALM) {
-            val x = points!![9].x(); val y = points[9].y()
+        else if (s == Sign.PALM && p != null) {
+            val x = p[18]; val y = p[19]
             val d = at.rotate(Vec3((x - 0.5f) * 2 * tan, (0.5f - y) * 2 * tan * asp, -1f))
             palm = Palm(atan2(d.x, -d.z), d.y / hypot(d.x, d.z).coerceAtLeast(0.05f))
         }

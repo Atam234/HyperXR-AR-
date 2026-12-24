@@ -149,6 +149,10 @@ class ArActivity : Activity() {
         if (!debuggable) return
         eye.wide = i.getBooleanExtra("wide", eye.wide)
         nap = i.getIntExtra("nap", nap.toInt()).toLong(); hands.rest = i.getIntExtra("rest", hands.rest.toInt()).toLong()
+        i.getStringExtra("points")?.split(';')?.forEachIndexed { n, s ->
+            val (a, b) = if ('|' in s) s.split('|').map { l -> l.trim().split(',').map { it.toFloat() }.toFloatArray() } else listOf(FloatArray(0), FloatArray(0))
+            ui.postDelayed({ Log.i(TAG, "window at %.2f %.2f".format(placeA, placeY)); hands.points = a to b }, n * 7000L)
+        }
         i.getStringExtra("hand")?.let { hands.photo = android.graphics.BitmapFactory.decodeFile(it) }
         i.getStringExtra("say")?.let { command(it) }; i.getStringExtra("hear")?.let { heard(it) }; i.getStringExtra("press")?.let { press(it) }; i.getStringExtra("open")?.let { openPage(it) }
         Log.i(TAG, "fps %.0f, quality %d, byCamera %s, camera %s, error %s, yaw %.1f, seen %d, lost %d, placed %s, hand %s %.0f ms, at %.2f %.2f, searching %s".format(fps, renderer.quality, head.byCamera, eye.size, eye.error, Math.toDegrees(head.yaw.toDouble()), head.frames, head.lost, placing.done, hands.sign, hands.costMs, placeA, placeY, head.searching))
