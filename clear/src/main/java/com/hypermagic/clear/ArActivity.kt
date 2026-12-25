@@ -86,9 +86,9 @@ class ArActivity : Activity() {
         // the tap itself shakes the look a little: what was looked at just before counts
         knock = Knock(this, ui) { knocks++; Log.i(TAG, "knock"); // a tap on an earphone shakes the phone too: what the earphone sends counts then
             val at = SystemClock.uptimeMillis()
-            ui.postDelayed({ if (resumed && placing.done && headset.rawAt < at - 600) signed = true }, if (headset.connected) 450 else 0)
+            if (!Headset.works && prefs.taps.isEmpty()) ui.postDelayed({ if (resumed && placing.done && headset.rawAt < at - 600) signed = true }, if (headset.connected) 450 else 0)
         }
-        headset = Headset(this, ui) { when (it) { Tap.PRESS -> signed = true; Tap.MIC -> { click(); dictate() }; else -> { signAt = SystemClock.uptimeMillis(); flick(it == Tap.DOWN) } } }
+        headset = Headset(this, ui, ::tapped)
         headset.learned = TapReader.read(prefs.taps)
         page = Page(this, ::say) { on -> theater = on; bar() }
         movie = Movie(this, { aspect = movie.aspect; bar() }, ::say)
@@ -101,7 +101,14 @@ class ArActivity : Activity() {
             setRenderer(renderer)
             if (light) renderer.quality = 1
             // one picture of the room, one drawing: even steps, and no work for the same picture twice
-            renderer.onCamera = { cameraAt = SystemClock.uptimeMillis(); requestRender() }
+            // drawn once its own rotation is measured, not guessed; if that takes too long, without
+            val both = java.util.concurrent.atomic.AtomicInteger()
+            fun part(p: Int) { if (both.accumulateAndGet(p) { a, b -> a or b } == 3) { both.set(0); requestRender() } }
+            renderer.onCamera = {
+                cameraAt = SystemClock.uptimeMillis()
+                if (!head.byCamera) requestRender() else { part(1); ui.postDelayed({ if (both.compareAndSet(1, 0)) requestRender() }, 28) }
+            }
+            head.followed = { part(2) }
         }
         setContentView(gl)
         gl.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ -> optics(v.width) }
@@ -175,7 +182,8 @@ class ArActivity : Activity() {
             "Skin in sight: %.0f%%, light: $light, quality ${renderer.quality}\n".format(eye.skinShare * 100) +
             "Palm: looked ${hands.looks} times, seen ${hands.found}, %.0f ms each\n".format(hands.costMs) +
             "Phone resting: ${head.held} of ${head.frames} pictures, shake %.2f, turn %.1f, ${head.sensorName}\n".format(head.rest.shake, Math.toDegrees(head.rest.turned.toDouble())) +
-            "Picture: %.0f per second, camera ${eye.size}, tracking ${if (head.byCamera) "camera" else "sensor"} ${head.frames}, lost ${head.lost}".format(fps) +
+            "Picture: %.0f per second, camera ${eye.size}, tracking ${if (head.byCamera) "camera" else "sensor"} ${head.frames}, lost ${head.lost}\n".format(fps) +
+            renderer.pacer.let { "Uneven steps: ${it.uneven * 100 / it.steps.coerceAtLeast(1)}%, before ${it.unevenBefore * 100 / it.steps.coerceAtLeast(1)}%" } +
             listOfNotNull(eye.error, hands.problem.ifEmpty { null }).joinToString("") { "\nProblem: $it" }
     }
     override fun onDestroy() {
@@ -195,6 +203,8 @@ class ArActivity : Activity() {
             ui.postDelayed({ Log.i(TAG, "window at %.2f %.2f".format(placeA, placeY)); hands.points = a to b }, n * 7000L)
         }
         i.getStringExtra("hand")?.let { hands.photo = android.graphics.BitmapFactory.decodeFile(it) }
+        // "MIC@60;PRESS@120": what the headset sends, and after how many seconds
+        i.getStringExtra("taps")?.split(';')?.forEach { p -> ui.postDelayed({ Log.i(TAG, "tap $p, window at %.2f %.2f".format(placeA, placeY)); tapped(Tap.valueOf(p.substringBefore('@'))) }, p.substringAfter('@').toLong() * 1000) }
         if (i.getBooleanExtra("tap", false)) ui.postDelayed({ knock.pretend() }, 20000)
         i.getStringExtra("say")?.let { command(it) }; i.getStringExtra("hear")?.let { heard(it) }; i.getStringExtra("press")?.let { press(it) }; i.getStringExtra("open")?.let { openPage(it) }
         Log.i(TAG, "fps %.0f, quality %d, byCamera %s, camera %s, error %s, yaw %.1f, seen %d, lost %d, placed %s, palm %s %.0f ms, at %.2f %.2f, searching %s".format(fps, renderer.quality, head.byCamera, eye.size, eye.error, Math.toDegrees(head.yaw.toDouble()), head.frames, head.lost, placing.done, hands.palm != null, hands.costMs, placeA, placeY, head.searching))
@@ -238,8 +248,27 @@ class ArActivity : Activity() {
         placeA = turn(placeA + turn(p.a + gripA - placeA) * k)
         placeY += ((p.y + gripY).coerceIn(-0.6f, 0.9f) - placeY) * k
     }
+    /** Move, or holding the earphone: the window goes where the user looks until the next press. UI thread. */
+    private fun grab() {
+        if (!placing.done) return
+        movingSince = SystemClock.uptimeMillis(); looked = false; moving = true
+        click(); say("Look where you want the window, then press to leave it")
+    }
+    /** What the headset sent. */
+    private fun tapped(t: Tap) {
+        if (moving) { signed = true; return }
+        when (t) {
+            Tap.PRESS -> signed = true
+            Tap.MOVE -> grab()
+            Tap.MIC -> if (TapReader.hold(Tap.MOVE in headset.learned.values, typing, facing) == Tap.MOVE) grab() else { click(); dictate() }
+            else -> { signAt = SystemClock.uptimeMillis(); flick(t == Tap.DOWN) }
+        }
+    }
     private fun put() { moving = false; ui.post { say("The window stays here") } }
-    /** Move was pressed: the next press puts the window where the user looks. */
+    /** The user looks at the window or its buttons. */
+    @Volatile private var facing = false
+    @Volatile private var looked = false
+    /** The window goes along with the look until the next press. */
     @Volatile private var moving = false; @Volatile private var movingSince = 0L
     private fun turn(a: Float) = atan2(sin(a), cos(a))
     private fun centre() { placeA = 0f; placeY = 0f; head.recenter() }
@@ -264,7 +293,7 @@ class ArActivity : Activity() {
         var w = windowWidth(showCamera, big, m == Mode.HOME, size, r.camTanX * scene.zoom, r.camTanY * scene.zoom * 2 * asp); var h = w / asp
         val tallest = 1.05f * size; if (h > tallest) { w *= tallest / h; h = tallest }
         carry(dt)
-        scene.solid += ((if (hands.seen && showCamera) 0.7f else 1f) - scene.solid) * (dt * 6f).coerceAtMost(1f)
+        scene.solid += ((if (moving || hands.seen && showCamera) 0.7f else 1f) - scene.solid) * (dt * 6f).coerceAtMost(1f)
         val mid = if (big) 0.06f else 0.12f
         fun put(a: Area, width: Float, top: Float, bottom: Float) { a.yaw = placeA; a.width = width * z; a.top = top * z + placeY; a.bottom = bottom * z + placeY }
         put(scene.area, w, mid + h / 2, mid - h / 2); put(home.area, w, mid + h / 2, mid - h / 2)
@@ -293,6 +322,14 @@ class ArActivity : Activity() {
         val item = scene.items.firstOrNull { it.on && it.area.contains(a, y) && it.alpha > 0.15f }
         val button = item?.sheet?.hit(item.area.u(a), item.area.v(y))
         val onWindow = m == Mode.PAGE && item == null && scene.area.contains(a, y)
+        facing = item != null || scene.area.contains(a, y)
+        if (moving && !held && placing.done) {
+            lastUsed = now
+            if (!looked) { looked = true; gripA = turn(placeA - a); gripY = placeY - y }
+            val k = 1f - exp(-dt * 25f)
+            placeA = turn(placeA + turn(a + gripA - placeA) * k)
+            placeY += ((y + gripY).coerceIn(-0.6f, 0.9f) - placeY) * k
+        }
         // the button, or the point, that a tap presses
         val hand = hands.seen
         val inMovie = m == Mode.MOVIE && item == null && scene.area.contains(a, y)
@@ -300,8 +337,9 @@ class ArActivity : Activity() {
         aim.update(button?.id ?: if (onWindow) PAGE else if (inMovie) "play" else null, a, y, if (onWindow) 0.03f * z else 0f, hand, dt * 1000)
         val sign = signed; signed = false
         val shown = if (hand || now - signAt < 350) aim.key ?: button?.id else button?.id
-        scene.markOn = held
-        if (held) scene.area.let { scene.mark.yaw = it.yaw; scene.mark.width = it.width; scene.mark.top = it.top; scene.mark.bottom = it.bottom }
+        val going = held || moving
+        scene.markOn = going
+        if (going) scene.area.let { scene.mark.yaw = it.yaw; scene.mark.width = it.width; scene.mark.top = it.top; scene.mark.bottom = it.bottom }
         else if (shown != null) for (i in scene.items) if (i.on) i.sheet.buttons.firstOrNull { it.id == shown }?.let { b ->
             val g = i.area; val s = i.sheet; val th = g.top - g.bottom
             scene.markOn = true
@@ -309,8 +347,8 @@ class ArActivity : Activity() {
             scene.mark.top = g.top - b.box.top / s.h * th; scene.mark.bottom = g.top - b.box.bottom / s.h * th
         }
         if ((pressed || sign) && moving) {
-            run { placeA = a; placeY = (y - 0.12f * z).coerceIn(-0.6f, 0.9f) }
-            pressed = false; signAt = now; click(); put()
+            // the end of the hold itself does not count
+            pressed = false; if (now - movingSince > 600) { signAt = now; click(); put() }
         }
         else if (pressed || sign) {
             // the headset's button presses at once what is looked at; a tap, what was looked at just before it
@@ -384,7 +422,7 @@ class ArActivity : Activity() {
                 "smaller" -> { size = (size - 0.1f).coerceAtLeast(0.7f); prefs.size = size }
                 "bigger" -> { size = (size + 0.1f).coerceAtMost(1.4f); prefs.size = size }
                 "view" -> setView((view + 1) % 3)
-                "move" -> { movingSince = SystemClock.uptimeMillis(); moving = true; say("Look at the new place, then press") }
+                "move" -> grab()
                 "center" -> { moving = false; centre() }
                 "play" -> { movie.toggle() }
                 "less" -> movie.skip(-10_000)

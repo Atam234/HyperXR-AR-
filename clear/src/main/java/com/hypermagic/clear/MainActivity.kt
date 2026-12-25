@@ -36,13 +36,13 @@ class MainActivity : Activity() {
     private val headset by lazy { Headset(this, Handler(Looper.getMainLooper())) { tell() } }
     /** Shows at once whether the headset's button reaches the app, before the phone goes into the viewer. */
     private fun tell() {
-        heard?.text = if (step >= 0) "${step + 1} of 4: " + STEPS[step]
+        heard?.text = if (step >= 0) "${step + 1} of ${STEPS.size}: " + STEPS[step]
             else done.ifEmpty { if (headset.count > 0) "✓ Headset works (${headset.heard}, ${headset.count})" else "Press your Bluetooth headset's button now to test it" }
         teachButton?.text = if (step >= 0) "Nothing happens? Skip this one" else "Set up left and right earphone"
     }
     private var teachButton: Button? = null
     private var step = -1; private var done = ""
-    private val shown = arrayOfNulls<String>(4)
+    private val shown = arrayOfNulls<String>(STEPS.size)
     /** The earphones do not say which side was tapped: the user taps each once, and the signals are remembered. */
     private fun teach() {
         if (step >= 0) { next(null); return }
@@ -54,9 +54,9 @@ class MainActivity : Activity() {
         if (signal != null && SystemClock.uptimeMillis() - stepAt < 700) return
         stepAt = SystemClock.uptimeMillis()
         shown[step++] = signal
-        if (step == 4) {
+        if (step == STEPS.size) {
             step = -1; headset.teach = null
-            val m = TapReader.learn(shown[0], shown[1], shown[2], shown[3])
+            val m = TapReader.learn(shown[0], shown[1], shown[2], shown[3], shown[4])
             prefs.taps = TapReader.write(m); headset.learned = m
             done = summary(m)
         }
@@ -65,7 +65,8 @@ class MainActivity : Activity() {
     private fun summary(m: Map<String, Tap>): String {
         fun line(what: String, sig: String?, t: Tap, other: String) = if (sig != null && m[sig] == t) "✓ $what\n" else if (sig == null) "✗ $what: your phone or earphones kept this tap. $other\n" else "✗ $what: same signal as another tap. $other\n"
         return line("Left once: scroll up", shown[0], Tap.UP, "Tap three times instead") + line("Left twice: scroll down", shown[1], Tap.DOWN, "Use the Down button") +
-            line("Left hold: type mic", shown[2], Tap.MIC, "Use the Type mic button") + line("Right once: press", shown[3], Tap.PRESS, "Tap the VR headset with a finger")
+            line("Left hold: type mic", shown[2], Tap.MIC, "Use the Type mic button") + line("Right once: press", shown[3], Tap.PRESS, "Tap the VR headset with a finger") +
+            line("Right hold: move the window", shown[4], Tap.MOVE, if (shown[2] != null) "Any hold moves the window you look at, and types by voice while the keyboard is open" else "Use the Move button")
     }
     override fun onResume() {
         super.onResume(); headset.start(); tell()
@@ -102,7 +103,7 @@ class MainActivity : Activity() {
         heard = text("", 17f, ACCENT, 18)
         teachButton = button("", false, 10) { teach() }
         report = text("", 13f, DIM, 14)
-        text("Press Start AR and put the phone in the headset.\n\nPRESS: look at a button, then press the button of your Bluetooth headset, or tap the side of the VR headset once with a finger.\n\nEARPHONES: tap twice to scroll down, three times to scroll up, hold to speak and type. Set up left and right to give each side its own job.\n\nMOVE THE WINDOW: show your open palm to the camera, with all fingers in sight, and carry it. Take your hand away and it stays. Without the palm: press Move, look at the new place and press.", 15f, DIM, 14)
+        text("Press Start AR and put the phone in the headset.\n\nPRESS: look at a button, then press the button of your Bluetooth headset, or tap the side of the VR headset once with a finger.\n\nEARPHONES: tap twice to scroll down, three times to scroll up. Hold while the keyboard is open to speak and type. Set up left and right to give each side its own job.\n\nMOVE THE WINDOW: look at it and hold the button of your Bluetooth headset. The window goes where you look. Press once and it stays there. The Move button does the same, and so does your open palm in front of the camera.", 15f, DIM, 14)
 
         text("Headset", 18f, top = 28)
         val now = ViewerCatalog.byId(prefs.viewer) ?: ViewerCatalog.all.first()
@@ -168,7 +169,7 @@ class MainActivity : Activity() {
     }
 
     private companion object {
-        val STEPS = listOf("tap the LEFT earphone once", "tap the LEFT earphone twice", "hold the LEFT earphone for two seconds. If Android asks, choose HyperMagic Clear", "tap the RIGHT earphone once")
+        val STEPS = listOf("tap the LEFT earphone once", "tap the LEFT earphone twice", "hold the LEFT earphone for two seconds. If Android asks, choose HyperMagic Clear", "tap the RIGHT earphone once", "hold the RIGHT earphone for two seconds")
         const val PICK = 1; const val ASK = 2
         val ACCENT = Color.rgb(77, 208, 200); val CARD = Color.rgb(37, 48, 70); val DIM = Color.rgb(170, 182, 204)
         const val PRIVACY = "HyperMagic Clear has no account, no ads and no tracking, and its makers receive nothing.\n\n" +

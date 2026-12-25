@@ -52,6 +52,8 @@ class Head(context: Context, forceCamera: Boolean = false) : SensorEventListener
     private class Shot(val img: GrayImage, val stamp: Long, val mask: ByteArray?)
     private val pending = AtomicReference<Shot?>(null)
     private val trail = PoseTrail()
+    /** The rotation of a new camera picture is known. */
+    @Volatile var followed: () -> Unit = {}
     /** For the report: degrees turned so far, by the camera and by the sensors, and pictures drawn without their own rotation. */
     @Volatile var byPicture = 0f; private set
     @Volatile var bySensor = 0f; private set
@@ -150,7 +152,7 @@ class Head(context: Context, forceCamera: Boolean = false) : SensorEventListener
         if (haveUp) headUp().let { if (it.length() in 9.3f..10.3f) v.applyGravity(it, 0.02f) }
         trail.add(shot.stamp, v.orientation, jump)
         byPicture += Math.toDegrees(before.angleTo(v.orientation).toDouble()).toFloat()
-        frames++; if (!ok) lost++; searching = v.lost
+        followed(); frames++; if (!ok) lost++; searching = v.lost
         synchronized(lock) { seen.set(v.orientation); haveSeen = true }
     }
 

@@ -92,7 +92,7 @@ class Headset(private val context: Context, private val ui: Handler, private val
     /** A finished signal, see [TapReader]. */
     private fun signal(what: String) {
         if (what == "VOLUME_UP" && !once.ok(SystemClock.uptimeMillis())) return
-        heard = what; count++; rawAt = SystemClock.uptimeMillis()
+        heard = what; count++; works = true; rawAt = SystemClock.uptimeMillis()
         Log.i("Clear", "headset $what")
         teach?.let { it(what); return }
         on(learned[what] ?: TapReader.USUAL[what] ?: Tap.PRESS)
@@ -149,6 +149,8 @@ class Headset(private val context: Context, private val ui: Handler, private val
         /** When the app was last in front, and whether the voice helper was asked for since; see [VoiceActivity]. */
         var openAt = -10_000L
         var voiceAsked = false
+        /** A button of the headset has reached the app since it was started. */
+        @Volatile var works = false
 
         fun presses(code: Int, keyboard: Boolean, typing: Boolean): Boolean = when (code) {
             KeyEvent.KEYCODE_UNKNOWN, KeyEvent.KEYCODE_HOME, KeyEvent.KEYCODE_POWER, KeyEvent.KEYCODE_VOLUME_DOWN, KeyEvent.KEYCODE_VOLUME_MUTE,

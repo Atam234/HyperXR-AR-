@@ -102,6 +102,27 @@ class ClearTest {
         assertEquals(mapOf("TAP" to Tap.PRESS, "PREVIOUS" to Tap.DOWN), TapReader.learn("TAP", "PREVIOUS", null, "TAP"))
     }
 
+    @Test fun holdingMovesTheWindowThatIsLookedAt() {
+        assertEquals(Tap.MOVE, TapReader.hold(apart = false, typing = false, onWindow = true))
+        // there is something to type into, nothing is looked at, or the right side has its own hold
+        assertEquals(Tap.MIC, TapReader.hold(false, true, true)); assertEquals(Tap.MIC, TapReader.hold(false, false, false)); assertEquals(Tap.MIC, TapReader.hold(true, false, true))
+        assertEquals(Tap.MOVE, TapReader.learn("A", "B", "C", "TAP", "VOICE")["VOICE"])
+        assertEquals("both sides hold alike", Tap.MIC, TapReader.learn("A", "B", "VOICE", "TAP", "VOICE")["VOICE"])
+    }
+
+    @Test fun picturesAreShownInEvenSteps() {
+        val r = java.util.Random(5); val p = Pacer(); var wait = 0L
+        for (i in 1..900) {
+            val stamp = 1_000_000_000L + i * 33_333_333L
+            // ready 40 to 58 ms after it was taken, now and then much later
+            val now = stamp + 40_000_000L + r.nextInt(18_000_000) + if (i % 97 == 0) 30_000_000L else 0L
+            val at = p.at(stamp, now); assertTrue(at >= now && at - now <= 20_000_000L); wait += at - now
+            assertEquals("the same picture again", 0L, p.at(stamp, now + 5))
+        }
+        println("uneven ${p.uneven} of ${p.steps}, before ${p.unevenBefore}, waits ${wait / 900 / 1000} us")
+        assertTrue("${p.uneven} of ${p.unevenBefore}", p.uneven * 5 < p.unevenBefore)
+    }
+
     /** Taps found in [ms] of acceleration [f] (added to gravity), read [hz] times a second with a little noise. */
     private fun taps(hz: Int, ms: Int, f: (Float) -> Float): Int {
         val k = KnockFinder(); val r = java.util.Random(1); var n = 0

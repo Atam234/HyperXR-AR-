@@ -10,9 +10,9 @@ made for phones with about 4 GB of memory, including phones without a real gyros
 - Windows are drawn with the rotation of the very camera picture that is shown (`PoseTrail.kt`), so they stay on the room.
 - While the phone rests by its motion sensors, nothing in the camera picture moves the windows (`StillHold.kt`).
 - The open palm carries the window, whichever way the fingers point (`Hands.kt`, `Signs.kt`, Google's MediaPipe model, Apache 2.0, on the
-  phone). Move and a second press put it where the user looks. The model runs only while something with the colour of skin is in sight.
+  phone). Holding the headset's button while looking at the window, or Move, makes it go with the look until the next press. The model runs only while something with the colour of skin is in sight.
 - The same colour (`SkinMask.kt`) keeps the hand out of head tracking: on a bare wall it would be nearly all there is to follow.
-- One drawing for each camera picture. Phones with 4 GB or less start with a 960x720 camera and without extra samples.
+- One drawing for each camera picture, once its own rotation is measured, and shown a fixed time after it was taken (`Pacer.kt`), so steps are even. Phones with 4 GB or less start with a 960x720 camera and without extra samples.
 - Earphones: once press, twice down, three times up, hold for the mic; or taught per side on the first screen (`Taps.kt`), since
   Bluetooth does not tell which side was tapped.
 - A finger tap on the headset presses what is looked at (`Knock.kt`): a short jolt in the accelerometer with quiet around it.

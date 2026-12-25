@@ -3,7 +3,7 @@ package com.hypermagic.clear
 import android.view.KeyEvent
 
 /** What a button of a headset or remote does here. */
-enum class Tap { PRESS, DOWN, UP, MIC }
+enum class Tap { PRESS, DOWN, UP, MIC, MOVE }
 
 /**
  * Turns the codes of earphones into signals: "TAP" once, "TAPx2", "TAPx3", "TAP_HOLD", "NEXT", ...
@@ -50,12 +50,17 @@ class TapReader(private val later: (Long, () -> Unit) -> Unit, private val emit:
          * What each signal does once the user has shown them (null = nothing arrived). Pressing comes first:
          * when both sides send the same, the phone cannot know the side.
          */
-        fun learn(leftOnce: String?, leftTwice: String?, leftHold: String?, rightOnce: String?): Map<String, Tap> {
+        fun learn(leftOnce: String?, leftTwice: String?, leftHold: String?, rightOnce: String?, rightHold: String? = null): Map<String, Tap> {
             val m = LinkedHashMap<String, Tap>()
             rightOnce?.let { m[it] = Tap.PRESS }
-            leftOnce?.let { m.putIfAbsent(it, Tap.UP) }; leftTwice?.let { m.putIfAbsent(it, Tap.DOWN) }; leftHold?.let { m.putIfAbsent(it, Tap.MIC) }
+            leftOnce?.let { m.putIfAbsent(it, Tap.UP) }; leftTwice?.let { m.putIfAbsent(it, Tap.DOWN) }; leftHold?.let { m.putIfAbsent(it, Tap.MIC) }; rightHold?.let { m.putIfAbsent(it, Tap.MOVE) }
             return m
         }
+        /**
+         * What holding does when the side is not known: it takes hold of the window that is looked at, but
+         * speaks while there is something to type into. [apart]: the right side has shown its own hold.
+         */
+        fun hold(apart: Boolean, typing: Boolean, onWindow: Boolean) = if (!apart && !typing && onWindow) Tap.MOVE else Tap.MIC
         fun write(m: Map<String, Tap>) = m.entries.joinToString(";") { it.key + "=" + it.value }
         fun read(s: String): Map<String, Tap> = s.split(';').mapNotNull { p -> val k = p.substringBefore('='); Tap.entries.firstOrNull { it.name == p.substringAfter('=', "") }?.let { k to it } }.toMap()
     }

@@ -147,7 +147,7 @@ class Hands(private val context: Context, private val head: Head, private val on
         if (!logic.holding) palm = null
         else if (open) palm = Palm(x, y)
         // leaves at least as much time to everything else while there is no hand
-        nextAt = now + (if (seen) maxOf(30L, now - t0) else maxOf(130L, now - t0)) + rest
+        nextAt = now + (if (open || logic.holding) maxOf(30L, now - t0) else maxOf(130L, (now - t0) * 3)) + rest
         if (rest > 0) Log.i("ClearHands", "open $open in ${now - t0} ms, palm ${palm?.a} ${palm?.y}")
     }
 }

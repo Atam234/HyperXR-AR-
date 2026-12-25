@@ -1,6 +1,8 @@
 package com.hypermagic.clear
 
 import android.graphics.SurfaceTexture
+import android.opengl.EGL14
+import android.opengl.EGLExt
 import android.opengl.GLES11Ext
 import android.opengl.GLES30.*
 import android.opengl.GLSurfaceView
@@ -90,7 +92,10 @@ class Renderer(private val scene: Scene, private val before: (Renderer) -> Unit,
         glBindVertexArray(mesh)
         for (eye in 0..1) eye(eye)
         glBindVertexArray(0)
+        val at = pacer.at(if (scene.camera && camera.has) camera.stamp else 0L, System.nanoTime())
+        if (at != 0L) EGLExt.eglPresentationTimeANDROID(EGL14.eglGetCurrentDisplay(), EGL14.eglGetCurrentSurface(EGL14.EGL_DRAW), at)
     }
+    val pacer = Pacer()
 
     private fun eye(eye: Int) {
         glViewport(eye * (w / 2), 0, w / 2, h)
