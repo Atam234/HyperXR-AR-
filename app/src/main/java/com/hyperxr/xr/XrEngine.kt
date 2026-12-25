@@ -149,15 +149,24 @@ class XrEngine(
     tweak: (com.hyperxr.settings.HyperSettings) -> com.hyperxr.settings.HyperSettings = { it },
 ) : GLSurfaceView.Renderer {
     private val app = HyperXRApp.instance
-    private var settings = tweak(app.settings.current)
-    val decision: XrModeDecision = XrModeResolver.resolve(app.capabilities.last.takeIf { it.androidSdk > 0 } ?: app.capabilities.probe(app.runtimeBroker), com.hyperxr.settings.XrModePreference.AUTO)
+    /** The last session closed by itself while starting: this one runs without the camera (LiteProfile.safe). */
+    private val safeStart = com.hyperxr.diagnostics.NativeCrashGuard.blocked(com.hyperxr.diagnostics.NativeCrashGuard.XR_START)
+    private val lite = safeStart || app.lite
+    private var settings = tweak(app.settings.current).let {
+        when { safeStart -> com.hyperxr.settings.LiteProfile.safe(it); lite -> com.hyperxr.settings.LiteProfile.lite(it); else -> it }
+    }
+    private var startGuarded = false
+    private fun endStartGuard() {
+        if (startGuarded) { startGuarded = false; com.hyperxr.diagnostics.NativeCrashGuard.end(com.hyperxr.diagnostics.NativeCrashGuard.XR_START) }
+    }
+    val decision: XrModeDecision = XrModeResolver.resolve(app.capabilities.last.takeIf { it.androidSdk > 0 } ?: app.capabilities.probe(app.runtimeBroker), if (safeStart) com.hyperxr.settings.XrModePreference.VR_SBS else com.hyperxr.settings.XrModePreference.AUTO)
 
     private val renderer = SceneRenderer()
     private val aura = com.hyperxr.rendering.HandAura()
     private val compositor = StereoCompositor()
     private val images = ImageStore()
     private val icons = IconFactory(activity)
-    private val audio = AudioEngine(activity)
+    private val audio = AudioEngine(activity, spatialEngine = !safeStart)
     private val scene = FrameScene()
     private val input = XrInput()
     lateinit var ctx: XrContext; private set
@@ -204,6 +213,8 @@ class XrEngine(
     private val pendingActions = java.util.concurrent.ConcurrentLinkedQueue<Triple<ControllerAction, Boolean, JoyConSide?>>()
 
     fun onCreate() {
+        if (!safeStart) { startGuarded = true; com.hyperxr.diagnostics.NativeCrashGuard.begin(com.hyperxr.diagnostics.NativeCrashGuard.XR_START) }
+        if (lite) Diagnostics.log(if (safeStart) "XR safe start: the last session closed while starting; camera and hands off" else "XR lite mode: phone with little RAM")
         joyCons.settings = settings.controllers
         joyCons.onAction = { side, ev -> pendingActions += Triple(ev.action, ev.pressed, side) }
         joyCons.start()
@@ -257,8 +268,8 @@ class XrEngine(
         }
 
         // the computational gyroscope: chosen, or automatic on phones without a gyroscope
-        useVisualGyro = settings.headTracking.source == com.hyperxr.settings.HeadTrackingSource.VISUAL_GYRO ||
-            (settings.headTracking.source == com.hyperxr.settings.HeadTrackingSource.AUTO && !com.hyperxr.headtracking.VisualGyroTracker.hasGyroscope(activity))
+        useVisualGyro = !safeStart && (settings.headTracking.source == com.hyperxr.settings.HeadTrackingSource.VISUAL_GYRO ||
+            (settings.headTracking.source == com.hyperxr.settings.HeadTrackingSource.AUTO && !com.hyperxr.headtracking.VisualGyroTracker.hasGyroscope(activity)))
         val forced3Dof = settings.headTracking.source == com.hyperxr.settings.HeadTrackingSource.ROTATION_VECTOR_3DOF || useVisualGyro
         when (decision.mode) {
             XrMode.MIXED_REALITY_ARCORE -> if (forced3Dof) startCameraPassthrough() else {
@@ -291,7 +302,7 @@ class XrEngine(
             XrMode.VR_SBS -> {
                 // VR shows no camera image, but the camera still feeds hand tracking when allowed.
                 val caps = app.capabilities.last
-                val cameraOk = caps.cameraPermission && caps.hasBackCamera
+                val cameraOk = !safeStart && caps.cameraPermission && caps.hasBackCamera
                 // The boundary warning needs depth: ARCore then also provides 6DoF and hand frames.
                 // HyperGuardian needs ARCore's position too (Auto also its depth)
                 if (cameraOk && (settings.graphics.vrBoundary || guardian.needsTracking) && caps.arCore.ok && !forced3Dof) {
@@ -333,7 +344,16 @@ class XrEngine(
             val camPose = Pose().also { p -> synchronized(input) { p.set(input.head) } }
             hands.submit(img, intr, camPose, null, rotation180 = displayRotation() == android.view.Surface.ROTATION_270)
         }
-        cam.start()
+        try {
+            cam.start(maxWidth = if (lite) com.hyperxr.settings.LiteProfile.CAMERA_MAX_WIDTH else Int.MAX_VALUE)
+        } catch (t: Throwable) {
+            // a camera that does not open (busy, refused by the driver) leaves VR with the sensors
+            Diagnostics.log("Passthrough camera failed to start: $t")
+            cam.shutdown()
+            visual?.shutdown()
+            tracker = RotationVectorTracker(activity, displayRotation(), gyroHistory()).also { it.start() }
+            return
+        }
         passthrough = cam
         tracker = (visual ?: RotationVectorTracker(activity, displayRotation(), gyroHistory())).also { it.start() }
     }
@@ -358,6 +378,7 @@ class XrEngine(
         lastFrameNs = frameStart
         ctx.timeSeconds += dt
         ctx.frameIndex++
+        if (ctx.frameIndex == START_GUARD_FRAMES) endStartGuard()
 
         // 1. camera + head pose
         arCore?.let { ar ->
@@ -969,6 +990,7 @@ class XrEngine(
     fun onPause() {
         vsyncRunning = false
         activity.runOnUiThread { android.view.Choreographer.getInstance().removeFrameCallback(vsyncCallback) }
+        endStartGuard()
         tracker?.stop()
         gyro.stop()
         smartHand.releaseAll()
@@ -988,6 +1010,8 @@ class XrEngine(
     }
 
     companion object {
+        /** Frames after which the session counts as started (about 5 to 10 s). */
+        private const val START_GUARD_FRAMES = 300L
         /** Trigger-like buttons (R, ZR, A): the select of a held controller. */
         private const val SELECT_BITS = 128 or 1 or 4
         private val DEPTH_ATTACHMENT = intArrayOf(GLES30.GL_DEPTH_ATTACHMENT)

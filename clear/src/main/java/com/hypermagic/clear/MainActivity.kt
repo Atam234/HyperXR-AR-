@@ -1,0 +1,181 @@
+package com.hypermagic.clear
+
+import android.view.MotionEvent
+import android.view.KeyEvent
+import android.os.Looper
+import android.os.SystemClock
+import android.os.Handler
+import android.Manifest
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.provider.OpenableColumns
+import android.view.Gravity
+import android.view.View
+import android.view.WindowInsets
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.SeekBar
+import android.widget.TextView
+import com.hyperxr.viewers.ViewerCatalog
+
+/** The screen before the headset: Start, and the few things that depend on the headset. */
+class MainActivity : Activity() {
+    private lateinit var prefs: Prefs
+    private var start: Intent? = null
+
+    private var report: TextView? = null
+    private var heard: TextView? = null
+    private val headset by lazy { Headset(this, Handler(Looper.getMainLooper())) { tell() } }
+    /** Shows at once whether the headset's button reaches the app, before the phone goes into the viewer. */
+    private fun tell() {
+        heard?.text = if (step >= 0) "${step + 1} of ${STEPS.size}: " + STEPS[step]
+            else done.ifEmpty { if (headset.count > 0) "✓ Headset works (${headset.heard}, ${headset.count})" else "Press your Bluetooth headset's button now to test it" }
+        teachButton?.text = if (step >= 0) "Nothing happens? Skip this one" else "Set up left and right earphone"
+    }
+    private var teachButton: Button? = null
+    private var step = -1; private var done = ""
+    private val shown = arrayOfNulls<String>(STEPS.size)
+    /** The earphones do not say which side was tapped: the user taps each once, and the signals are remembered. */
+    private fun teach() {
+        if (step >= 0) { next(null); return }
+        step = 0; done = ""; shown.fill(null); headset.teach = { next(it) }; tell()
+    }
+    private var stepAt = 0L
+    private fun next(signal: String?) {
+        // the end of the tap before
+        if (signal != null && SystemClock.uptimeMillis() - stepAt < 700) return
+        stepAt = SystemClock.uptimeMillis()
+        shown[step++] = signal
+        if (step == STEPS.size) {
+            step = -1; headset.teach = null
+            val m = TapReader.learn(shown[0], shown[1], shown[2], shown[3], shown[4])
+            prefs.taps = TapReader.write(m); headset.learned = m
+            done = summary(m)
+        }
+        tell()
+    }
+    private fun summary(m: Map<String, Tap>): String {
+        fun line(what: String, sig: String?, t: Tap, other: String) = if (sig != null && m[sig] == t) "✓ $what\n" else if (sig == null) "✗ $what: your phone or earphones kept this tap. $other\n" else "✗ $what: same signal as another tap. $other\n"
+        return line("Left once: scroll up", shown[0], Tap.UP, "Tap three times instead") + line("Left twice: scroll down", shown[1], Tap.DOWN, "Use the Down button") +
+            line("Left hold: type mic", shown[2], Tap.MIC, "Use the Type mic button") + line("Right once: press", shown[3], Tap.PRESS, "Tap the VR headset with a finger") +
+            line("Right hold: move the window", shown[4], Tap.MOVE, if (shown[2] != null) "Any hold moves the window you look at, and types by voice while the keyboard is open" else "Use the Move button")
+    }
+    override fun onResume() {
+        super.onResume(); headset.start(); tell()
+        // what happened in the AR view the last time
+        report?.text = if (prefs.report.isEmpty()) "" else "Last time in AR\n" + prefs.report
+    }
+    override fun onPause() { headset.stop(); super.onPause() }
+    override fun dispatchKeyEvent(e: KeyEvent) = headset.key(e) || headset.remote(e, false) || super.dispatchKeyEvent(e)
+    override fun dispatchGenericMotionEvent(e: MotionEvent): Boolean { headset.motion(e); return super.dispatchGenericMotionEvent(e) }
+
+    override fun onCreate(b: Bundle?) {
+        super.onCreate(b)
+        prefs = Prefs(this)
+        build()
+    }
+
+    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+
+    private fun build() {
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(24), dp(28), dp(24), dp(28)) }
+        fun text(t: String, size: Float, color: Int = Color.WHITE, top: Int = 0) = TextView(this).apply { text = t; textSize = size; setTextColor(color); setPadding(0, dp(top), 0, 0); col.addView(this) }
+        fun button(t: String, strong: Boolean, top: Int = 12, act: () -> Unit) = Button(this).apply {
+            text = t; isAllCaps = false; textSize = if (strong) 20f else 16f; setTextColor(if (strong) Color.rgb(6, 24, 26) else Color.WHITE); gravity = Gravity.CENTER; stateListAnimator = null
+            background = GradientDrawable().apply { cornerRadius = dp(16).toFloat(); setColor(if (strong) ACCENT else CARD) }
+            setOnClickListener { act() }
+            col.addView(this, LinearLayout.LayoutParams(-1, dp(if (strong) 64 else 52)).apply { topMargin = dp(top) })
+        }
+        text("HyperMagic Clear", 30f)
+        text("Websites and videos in your room", 16f, DIM, 4)
+        button("Start AR", true, 24) { launch(Intent(this, ArActivity::class.java)) }
+        button("Play a video from this phone", false) {
+            startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("video/*").addCategory(Intent.CATEGORY_OPENABLE), PICK)
+        }
+        heard = text("", 17f, ACCENT, 18)
+        teachButton = button("", false, 10) { teach() }
+        report = text("", 13f, DIM, 14)
+        text("Press Start AR and put the phone in the headset.\n\nPRESS: look at a button, then press the button of your Bluetooth headset, or tap the side of the VR headset once with a finger.\n\nEARPHONES: tap twice to scroll down, three times to scroll up. Hold while the keyboard is open to speak and type. Set up left and right to give each side its own job.\n\nMOVE THE WINDOW: look at it and hold the button of your Bluetooth headset. The window goes where you look. Press once and it stays there. The Move button does the same, and so does your open palm in front of the camera.", 15f, DIM, 14)
+
+        text("Headset", 18f, top = 28)
+        val now = ViewerCatalog.byId(prefs.viewer) ?: ViewerCatalog.all.first()
+        lateinit var pick: Button
+        pick = button(english(now), false, 8) {
+            val all = ViewerCatalog.all
+            AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert).setTitle("Headset").setItems(all.map { english(it) }.toTypedArray()) { _, i ->
+                prefs.viewer = all[i].id; pick.text = english(all[i])
+            }.show()
+        }
+        val eyes = text("", 15f, DIM, 14)
+        fun label() { eyes.text = "Distance between your eyes: %.0f mm. Change it only if you see double.".format(prefs.eyes) }
+        label()
+        col.addView(SeekBar(this).apply {
+            max = 16; progress = (prefs.eyes - 55).toInt()
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s: SeekBar, p: Int, user: Boolean) { if (user) { prefs.eyes = 55f + p; label() } }
+                override fun onStartTrackingTouch(s: SeekBar) {}
+                override fun onStopTrackingTouch(s: SeekBar) {}
+            })
+        }, LinearLayout.LayoutParams(-1, dp(44)))
+        button("Privacy", false, 16) { AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert).setTitle("Privacy").setMessage(PRIVACY).setPositiveButton("Close", null).show() }
+        text("Free software, GPL-3.0: github.com/Atam234/HyperXR-AR-", 13f, DIM, 16)
+
+        val scroll = ScrollView(this).apply { addView(col); setBackgroundColor(Color.rgb(14, 20, 32)) }
+        // Android 15 and newer draw apps under the status and navigation bars
+        if (Build.VERSION.SDK_INT >= 30) scroll.setOnApplyWindowInsetsListener { v, i -> i.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()).let { v.setPadding(it.left, it.top, it.right, it.bottom) }; i }
+        setContentView(scroll)
+    }
+
+    /** Some names in the shared catalogue are Portuguese. */
+    private fun english(v: ViewerCatalog.Viewer) = if (v.id == "cardboard-generic") "Cardboard headset"
+        else v.title.replace("com fone", "with headphones").replace("com controle Bluetooth", "with Bluetooth remote").replace("com controle", "with controller")
+
+    private fun launch(i: Intent) {
+        val need = listOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO).filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+        if (need.isEmpty() || prefs.asked && checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) { startActivity(i); return }
+        start = i
+        AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert).setTitle("Camera and microphone")
+            .setMessage("The camera shows your room and follows your head, and your open palm when you carry a window. The microphone is used only after you press Voice or a mic button, or hold your earphone. Camera pictures never leave the phone.")
+            .setPositiveButton("Continue") { _, _ -> prefs.asked = true; requestPermissions(need.toTypedArray(), ASK) }.show()
+    }
+
+    override fun onRequestPermissionsResult(code: Int, p: Array<out String>, r: IntArray) {
+        super.onRequestPermissionsResult(code, p, r)
+        val i = start ?: return; start = null
+        if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) startActivity(i)
+        else AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert).setTitle("No camera")
+            .setMessage("Without the camera you see windows on a dark background instead of your room.")
+            .setPositiveButton("Continue") { _, _ -> startActivity(i) }.setNegativeButton("Cancel", null).show()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(code: Int, result: Int, data: Intent?) {
+        super.onActivityResult(code, result, data)
+        val u: Uri = data?.data ?: return
+        if (code != PICK || result != RESULT_OK) return
+        // so the video is still in Home next time
+        runCatching { contentResolver.takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        val name = runCatching { contentResolver.query(u, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null } }.getOrNull()
+        prefs.videos = listOf(u.toString() to (name?.substringBeforeLast('.') ?: "Video")) + prefs.videos.filter { it.first != u.toString() }
+        launch(Intent(this, ArActivity::class.java).setData(u).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+    }
+
+    private companion object {
+        val STEPS = listOf("tap the LEFT earphone once", "tap the LEFT earphone twice", "hold the LEFT earphone for two seconds. If Android asks, choose HyperMagic Clear", "tap the RIGHT earphone once", "hold the RIGHT earphone for two seconds")
+        const val PICK = 1; const val ASK = 2
+        val ACCENT = Color.rgb(77, 208, 200); val CARD = Color.rgb(37, 48, 70); val DIM = Color.rgb(170, 182, 204)
+        const val PRIVACY = "HyperMagic Clear has no account, no ads and no tracking, and its makers receive nothing.\n\n" +
+            "Camera: shows your room and follows your head, and your open palm when you carry a window, on the phone itself. Pictures are used at once and never saved or sent.\n\n" +
+            "Microphone: only after you press Voice, Type mic or Search mic, or hold your earphone for it. Your phone's speech service (usually Google) turns speech into text.\n\n" +
+            "Websites: they open in Android's web view and follow their own privacy rules. Cookies stay on this phone; clear the app's data to delete them.\n\n" +
+            "Videos: only the ones you pick."
+    }
+}

@@ -65,7 +65,7 @@ fun SetupWizard(a: MainActivity) {
             Text("${step + 1}. ${steps[step]}", color = HxColors.text, fontSize = 30.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 12.dp))
             Column(Modifier.widthIn(max = 980.dp)) {
                 when (step) {
-                    0 -> { SectionCard("Idioma") { LanguagePicker(a) }; Welcome() }
+                    0 -> Welcome()
                     1 -> Permissions(a)
                     2 -> RealityLensesSection(a)
                     3 -> EyesAndHands(a)

@@ -56,6 +56,8 @@ class GrayImage(val w: Int, val h: Int, val px: ByteArray = ByteArray(w * h)) {
 class VisualGyro(
     private val fx: Float, private val fy: Float, private val cx: Float, private val cy: Float,
     private val flipped180: Boolean = false,
+    /** Follows turns too fast for the features with the whole picture ([Coarse]), and finds the way back after losing track. */
+    private val robust: Boolean = false,
 ) {
     /** Head orientation in the world (y up). */
     val orientation = Quat()
@@ -75,13 +77,13 @@ class VisualGyro(
     /** Last frame-to-frame bearing rotation (b2 = M b1), the motion guess for the next frame. */
     private val lastM = Quat()
 
-    private class Pyramid(val l0: GrayImage, val l1: GrayImage)
+    private class Pyramid(val l0: GrayImage, val l1: GrayImage) { val coarse by lazy(LazyThreadSafetyMode.NONE) { Coarse(l1.half()) } }
     private class Keyframe(val pyr: Pyramid, val features: FloatArray, val count: Int, val head: Quat)
     private val keyframes = ArrayList<Keyframe>()
 
     fun reset(start: Quat = Quat()) {
         orientation.set(start); prev = null; keyframes.clear(); keyframeCount = 0; lastM.identity(); angularVelocity.set(0f, 0f, 0f)
-        haveNorth = false; prevCount = 0; prevFeatures = FloatArray(0)
+        haveNorth = false; lostFrames = 0; prevCount = 0; prevFeatures = FloatArray(0)
     }
 
     /** Features carried into the next frame (tracked ones that survived plus new corners). */
@@ -100,13 +102,23 @@ class VisualGyro(
         val p = prev
         var ok = false
         tracked.clear()
-        if (p != null && prevCount >= MIN_MATCHES) {
+        if (p != null && prevCount >= need) {
             val m = Quat()
             // a good motion guess needs only a small search; on failure the full radius is tried
             var n = if (tracking && inliers >= 20) estimate(p, prevFeatures, prevCount, pyr, lastM, m, R1_SMALL, tracked) else 0
-            if (n < MIN_MATCHES) { tracked.clear(); n = estimate(p, prevFeatures, prevCount, pyr, lastM, m, R1, tracked) }
+            if (n < need) { tracked.clear(); n = estimate(p, prevFeatures, prevCount, pyr, lastM, m, R1, tracked) }
+            var whole = false
+            if (robust && n < need && !covered) {
+                // too fast or too blurred for the small patches: where did the whole picture go?
+                val c = pyr.coarse.shiftFrom(p.coarse)
+                if (c.score > COARSE_OK && c.score > c.still + 0.1f) {
+                    val g = Quat.fromTo(bearing(cx, cy, Vec3()), bearing(cx + c.dx * 4, cy + c.dy * 4, Vec3()))
+                    tracked.clear(); n = estimate(p, prevFeatures, prevCount, pyr, g, m, R1, tracked)
+                    if (n < need) { tracked.clear(); m.set(g); whole = true }
+                }
+            }
             inliers = n
-            if (n >= MIN_MATCHES) {
+            if (n >= need || whole) {
                 ok = true
                 // b2 = M b1 for fixed points  =>  the camera turned by M⁻¹ (body frame)
                 val dCam = m.conjugate(Quat())
@@ -123,16 +135,31 @@ class VisualGyro(
             }
         }
         tracking = ok
-        relocalize(pyr)
+        together = ok && everywhere(img.w, img.h)
+        if (robust && !ok && keyframes.isNotEmpty()) lose()
+        if (lostFrames > 0) findBack(pyr) else relocalize(pyr)
         // features for the next frame: the tracked inliers, plus new corners in empty cells
         if (!ok) tracked.clear()
         prevFeatures = detect(pyr.l0, tracked)
         prevCount = prevFeatures.size / 2
         prev = pyr
         prevTimeNs = timeNs
-        maybeAddKeyframe(pyr)
+        if (lostFrames == 0 && !covered) maybeAddKeyframe(pyr)
         lastProcessUs = (System.nanoTime() - t0) / 1000
         return ok
+    }
+
+    private var lastMatched = 0
+    /** Beside a hand only a few points may be left: they do when they agree. */
+    private val need get() = if (covered) COVERED_MATCHES else MIN_MATCHES
+    /** In the last picture nearly every point moved the same way, in all four quarters: the head turned, not a hand. */
+    @Volatile var together = false; private set
+    private fun everywhere(w: Int, h: Int): Boolean {
+        val n = tracked.size / 2
+        if (n < 16 || n < lastMatched * 0.8f) return false
+        val q = IntArray(4)
+        for (i in 0 until n) q[(if (tracked[i * 2] < w / 2) 0 else 1) + if (tracked[i * 2 + 1] < h / 2) 0 else 2]++
+        return q.all { it >= 3 }
     }
 
     private val tracked = ArrayList<Float>(GRID_X * GRID_Y * 2)
@@ -191,10 +218,11 @@ class VisualGyro(
         val out = ArrayList<Float>(GRID_X * GRID_Y * 2)
         val cw = img.w / GRID_X; val ch = img.h / GRID_Y
         occupied.fill(false)
+        val skip = ignore
         var k = 0
         while (k + 1 < kept.size) {
             val x = kept[k]; val y = kept[k + 1]; k += 2
-            if (x < MARGIN || y < MARGIN || x >= img.w - MARGIN || y >= img.h - MARGIN) continue
+            if (x < MARGIN || y < MARGIN || x >= img.w - MARGIN || y >= img.h - MARGIN || ignored(skip, x, y, img)) continue
             val c = minOf((y / ch).toInt(), GRID_Y - 1) * GRID_X + minOf((x / cw).toInt(), GRID_X - 1)
             if (occupied[c]) continue
             occupied[c] = true; out += x; out += y
@@ -209,12 +237,12 @@ class VisualGyro(
                 var x = x0
                 while (x < x1) {
                     val s = cornerScore(img, x, y)
-                    if (s > best) { best = s; bx = x; by = y }
+                    if (s > best && !ignored(skip, x.toFloat(), y.toFloat(), img)) { best = s; bx = x; by = y }
                     x += 2
                 }
                 y += 2
             }
-            if (best > MIN_CORNER && bx >= 0) { out += bx.toFloat(); out += by.toFloat() }
+            if (best > (if (covered) MIN_CORNER * 0.5f else MIN_CORNER) && bx >= 0) { out += bx.toFloat(); out += by.toFloat() }
         }
         return out.toFloatArray()
     }
@@ -356,9 +384,16 @@ class VisualGyro(
             if (!track(from, x, y, to, g[0], g[1], radius, m)) continue
             a += b1; b += bearing(m[0], m[1], Vec3()); px += m[0]; px += m[1]
         }
-        if (a.size < MIN_MATCHES) return 0
-        val n = ransac(a, b, out)
-        if (inlierPx != null && n >= MIN_MATCHES) {
+        if (a.size < need) return 0
+        var n = ransac(a, b, out)
+        if (robust && n >= need && 2f * acos(abs(out.w).coerceAtMost(1f)) > INLIER_RAD * STILL_FROM) {
+            // a near hand can hold most of the points; if enough others stood still, it is the hand that moves
+            val cosS = kotlin.math.cos(INLIER_RAD * STILL_WITHIN)
+            val still = a.indices.count { a[it].dot(b[it]) > cosS }
+            if (still >= maxOf(5, n / 4)) { out.identity(); n = maxOf(still, need) }
+        }
+        lastMatched = a.size
+        if (inlierPx != null && n >= need) {
             val cosT = kotlin.math.cos(INLIER_RAD)
             for (k in a.indices) if (out.rotate(a[k]).dot(b[k]) > cosT) { inlierPx += px[k * 2]; inlierPx += px[k * 2 + 1] }
         }
@@ -387,7 +422,7 @@ class VisualGyro(
             // nearly everything agrees already (a pure rotation, few outliers): no need to keep drawing
             if (iter >= 8 && bestInl >= n * 0.9f) break
         }
-        if (bestInl < MIN_MATCHES) return bestInl
+        if (bestInl < need) return bestInl
         val ia = ArrayList<Vec3>(bestInl); val ib = ArrayList<Vec3>(bestInl)
         for (k in 0 until n) if (best.rotate(a[k], rv).dot(b[k]) > cosT) { ia += a[k]; ib += b[k] }
         horn(ia, ib, out)
@@ -433,7 +468,7 @@ class VisualGyro(
     // ------------------------------------------------------------------ map (loop closure)
     private fun maybeAddKeyframe(pyr: Pyramid) {
         if (!tracking && keyframes.isNotEmpty()) return
-        if (prevCount < 20) return
+        if (prevCount < 20 || ignore != null) return
         // a new keyframe when no stored one looks within 20 degrees of here
         if (keyframes.any { angleDeg(it.head, orientation) < 20f }) return
         if (keyframes.size >= MAX_KEYFRAMES) keyframes.removeAt(0)
@@ -462,7 +497,90 @@ class VisualGyro(
         orientation.slerp(measured, 0.5f, orientation).normalize()
     }
 
+    /** Part of the picture that moves by itself (a hand): left, top, right, bottom from 0 to 1. Nothing is followed there. */
+    @Volatile var ignore: FloatArray? = null
+    /** Places to leave out, see [SkinMask]; set before [process]. */
+    @Volatile var mask: ByteArray? = null
+        set(v) { field = v; share = if (v == null) 0f else v.count { it > 0 }.toFloat() / v.size }
+    private var share = 0f
+    /** A hand hides part of the picture: what the whole picture does says nothing then. */
+    val covered: Boolean get() = ignore != null || share > 0.08f
+    private fun ignored(b: FloatArray?, x: Float, y: Float, img: GrayImage): Boolean =
+        mask.let { m -> m != null && m[minOf((y * SkinMask.H / img.h).toInt(), SkinMask.H - 1) * SkinMask.W + minOf((x * SkinMask.W / img.w).toInt(), SkinMask.W - 1)] > 0 } || b != null && x > b[0] * img.w && x < b[2] * img.w && y > b[1] * img.h && y < b[3] * img.h
+
+    // ------------------------------------------------------------------ finding the way back
+    private var lostFrames = 0
+    private var searchFrom = 0
+    /** Track was lost and the direction is only a guess until a known view is seen again. */
+    val lost: Boolean get() = lostFrames > 0
+
+    /** The direction is no longer known for sure (track lost, or the camera was off for a while). */
+    fun lose() { if (robust && lostFrames == 0) lostFrames = 1 }
+
+    /** Compares the picture with a few of the remembered views each frame, wherever they are. */
+    private fun findBack(pyr: Pyramid) {
+        if (keyframes.isEmpty() || ++lostFrames > LOST_MAX) { lostFrames = 0; return }
+        repeat(minOf(SEARCH, keyframes.size)) {
+            val k = keyframes[searchFrom++ % keyframes.size]
+            val c = pyr.coarse.shiftFrom(k.pyr.coarse)
+            if (c.score > COARSE_KNOWN) {
+                val guess = Quat.fromTo(bearing(cx, cy, Vec3()), bearing(cx + c.dx * 4, cy + c.dy * 4, Vec3()))
+                val m = Quat()
+                if (estimate(k.pyr, k.features, k.count, pyr, guess, m) >= RELOC_MIN + 4) {
+                    val measured = k.head.mul(toHead(m.conjugate(Quat())), Quat()).normalize()
+                    lastCorrectionDeg = angleDeg(measured, orientation)
+                    orientation.set(measured); lostFrames = 0
+                    return
+                }
+            }
+        }
+    }
+
+    /** A picture 40 wide, to find how far the whole view moved: normalised correlation over all shifts. */
+    class Coarse(img: GrayImage) {
+        /** [still]: the score of not having moved at all. */
+        class Shift(val dx: Float, val dy: Float, val score: Float, val still: Float)
+        private val w = img.w; private val h = img.h
+        private val px = IntArray(w * h) { img.px[it].toInt() and 0xff }
+
+        /** Where the content of [a] is in this picture. */
+        fun shiftFrom(a: Coarse): Shift {
+            val rx = w / 2; val ry = h * 2 / 5
+            var best = -1f; var bx = 0; var by = 0
+            val s = Array(2 * ry + 1) { FloatArray(2 * rx + 1) }
+            for (dy in -ry..ry) for (dx in -rx..rx) {
+                val v = ncc(a, dx, dy); s[dy + ry][dx + rx] = v
+                if (v > best) { best = v; bx = dx; by = dy }
+            }
+            fun peak(l: Float, r: Float): Float { val d = l - 2 * best + r; return if (d >= 0f) 0f else ((l - r) / (2 * d)).coerceIn(-0.5f, 0.5f) }
+            val fx = if (abs(bx) < rx) peak(s[by + ry][bx + rx - 1], s[by + ry][bx + rx + 1]) else 0f
+            val fy = if (abs(by) < ry) peak(s[by + ry - 1][bx + rx], s[by + ry + 1][bx + rx]) else 0f
+            return Shift(bx + fx, by + fy, best, s[ry][rx])
+        }
+
+        private fun ncc(a: Coarse, dx: Int, dy: Int): Float {
+            val x0 = maxOf(0, dx); val x1 = minOf(w, w + dx); val y0 = maxOf(0, dy); val y1 = minOf(h, h + dy)
+            var sa = 0L; var sb = 0L; var saa = 0L; var sbb = 0L; var sab = 0L
+            for (y in y0 until y1) {
+                var i = y * w + x0; var j = (y - dy) * w + x0 - dx
+                for (x in x0 until x1) { val p = a.px[j++]; val q = px[i++]; sa += p; sb += q; saa += p * p; sbb += q * q; sab += p * q }
+            }
+            val n = ((x1 - x0) * (y1 - y0)).toLong()
+            val va = (n * saa - sa * sa).toDouble(); val vb = (n * sbb - sb * sb).toDouble()
+            if (va < n * n * 9.0 || vb < n * n * 9.0) return 0f   // nothing to see
+            // a small overlap matches by chance more easily
+            return ((n * sab - sa * sb) / sqrt(va * vb)).toFloat() * (0.85f + 0.15f * n / (w * h))
+        }
+    }
+
     companion object {
+        const val COVERED_MATCHES = 6
+        const val STILL_FROM = 0.5f
+        const val STILL_WITHIN = 0.25f
+        const val COARSE_OK = 0.7f
+        const val COARSE_KNOWN = 0.6f
+        const val SEARCH = 6
+        const val LOST_MAX = 450
         const val GRID_X = 8
         const val GRID_Y = 6
         const val MARGIN = 6

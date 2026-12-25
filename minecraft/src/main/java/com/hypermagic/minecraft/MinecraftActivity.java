@@ -65,7 +65,7 @@ public class MinecraftActivity extends Activity {
         status.setBackgroundColor(Color.BLACK);
         status.setGravity(Gravity.CENTER);
         status.setTextSize(18f);
-        status.setText("Iniciando o Minecraft...");
+        status.setText("Starting Minecraft...");
         setContentView(status);
         GLOBAL_CLIPBOARD = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
         updateWindowSize();
@@ -82,20 +82,20 @@ public class MinecraftActivity extends Activity {
     private void runGame(String name, String uuid) {
         try {
             MinecraftAccount account = McProfiles.account(this, uuid);
-            if (account == null) { fail("Entre na conta da Microsoft no HyperMagic (Minecraft > Conta) e tente de novo."); return; }
+            if (account == null) { fail("Sign in to your Microsoft account in HyperMagic (Minecraft > Account) and try again."); return; }
             MinecraftInstances instances = API.loadAll();
             MinecraftInstances.Instance instance = instances.load(name);
-            if (instance == null || instance.classpath == null) { fail("O perfil " + name + " ainda não foi instalado."); return; }
-            setStatus("Conferindo arquivos e mods...");
+            if (instance == null || instance.classpath == null) { fail("The profile " + name + " is not installed yet."); return; }
+            setStatus("Checking files and mods...");
             McRuntime.installAll(this, (what, f) -> setStatus(what));
-            if (!API.prelaunch(this, instances, instance)) { fail("Não deu para preparar o Java. Veja o registro em Android/data/com.hypermagic/files/minecraft/latestlog.txt"); return; }
-            setStatus("Abrindo o Minecraft. Coloque o celular no óculos.");
+            if (!API.prelaunch(this, instances, instance)) { fail("Could not prepare Java. See the log in Android/data/com.hypermagic/files/minecraft/latestlog.txt"); return; }
+            setStatus("Opening Minecraft. Put the phone in the headset.");
             InstanceHandler.launchInstance(this, account, instance);
             // the JVM normally ends the process itself; if it returns, close cleanly
             endGame();
         } catch (Throwable t) {
             Logger.getInstance().appendToLog("HyperMagic launch failed: " + t);
-            fail("Erro ao abrir: " + t.getMessage());
+            fail("Error opening: " + t.getMessage());
         }
     }
 
@@ -105,7 +105,7 @@ public class MinecraftActivity extends Activity {
 
     private void fail(String text) {
         runOnUiThread(() -> {
-            status.setText(text + "\n\nToque para voltar.");
+            status.setText(text + "\n\nTap to go back.");
             status.setOnClickListener(v -> endGame());
         });
     }

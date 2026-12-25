@@ -94,10 +94,10 @@ class AssistantBrainTest {
 
     @Test fun promptCarriesStateAndRelevantKnowledge() {
         val p = AssistantBrain.prompt(s, "como calibro o tamanho da minha mão?", emptyList(), 1280)
-        assertTrue(p.contains("Bateria: 64%"))
+        assertTrue(p.contains("Battery: 64%"))
         assertTrue(p.contains("Navegador (2 abas), WhatsApp"))
         assertTrue(p.contains("tamanho da mão em cm"))
-        assertTrue(p.endsWith("Pedido: como calibro o tamanho da minha mão?"))
+        assertTrue(p.endsWith("Request: como calibro o tamanho da minha mão?"))
         assertTrue(AssistantKnowledge.relevant("o joy-con não conecta").any { it.text.startsWith("Joy-Con") })
         // ASSISTANT_DUMP=dir writes prompts to try against the real model on a PC
         System.getenv("ASSISTANT_DUMP")?.let { dir ->
@@ -106,5 +106,14 @@ class AssistantBrainTest {
                 "qual a bateria?", "meu joy-con não conecta", "desliga o hand tracking e abre a netflix")
             qs.forEachIndexed { i, q -> java.io.File(dir, "q$i.txt").writeText(AssistantBrain.prompt(s, q, emptyList(), 1280)) }
         }
+    }
+
+    @Test fun understandsEnglish() {
+        val r = AssistantBrain.parse("""{"response":"Opening YouTube and dimming.","actions":["open_app:YouTube","background:dim","setting:render_scale=0.7"]}""", "open youtube, dim it and make it smoother", s)
+        assertEquals(listOf(VoiceCommand.OpenApp("web:youtube", "YouTube"), VoiceCommand.Background("dim"), VoiceCommand.Setting("escala_render", "0.70")), r.actions)
+        assertEquals(VoiceCommand.OpenApp("web:youtube", "YouTube"), AssistantBrain.fastPath("open youtube", s))
+        assertEquals(null, AssistantBrain.fastPath("open youtube and dim the background", s))
+        assertTrue(AssistantBrain.isQuestion("how do I calibrate my hand"))
+        assertEquals(VoiceCommand.Setting("hand_tracking", "nao"), AssistantBrain.setting("hand_tracking=no"))
     }
 }

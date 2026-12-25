@@ -88,7 +88,7 @@ class MonoDepthEngine(private val context: Context) {
         }
         for ((label, name) in tries) {
             val step = "depth:$label"
-            if (com.hyperxr.diagnostics.NativeCrashGuard.blocked(step)) continue
+            if (com.hyperxr.diagnostics.NativeCrashGuard.blockedModel(step, accelerator = name != null)) continue
             try {
                 val opts = Interpreter.Options()
                 if (name != null) {

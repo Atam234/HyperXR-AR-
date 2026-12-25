@@ -21,6 +21,7 @@ class I18nTest {
         assertEquals("Open People", I18n.t("Abrir Pessoas"))
         assertEquals("  Store", I18n.t("  Loja"))
         assertEquals("Settings…", I18n.t("Configurações…"))
+        assertEquals("1. Store", I18n.t("1. Loja"))
         assertEquals("Desconhecido", I18n.t("Desconhecido"))
         // a template of short words only takes numbers: names stay names
         I18n.use("en", mapOf("{0} de {1}" to "{0} of {1}", "Tudo" to "Everything"))

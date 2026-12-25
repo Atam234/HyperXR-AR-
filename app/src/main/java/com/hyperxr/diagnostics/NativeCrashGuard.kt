@@ -16,6 +16,10 @@ import android.content.SharedPreferences
  */
 object NativeCrashGuard {
     private const val PENDING = "pending_set"
+    /** The first seconds of an XR session: blocked = the next one starts in safe mode. */
+    const val XR_START = "xr:start"
+    /** Phones in lite mode: every GPU / NPU model step counts as blocked, the CPU ones run. */
+    @Volatile var cpuOnly = false
     private var prefs: SharedPreferences? = null
     private var version = 0L
     private val lock = Any()
@@ -27,9 +31,11 @@ object NativeCrashGuard {
             val info = context.packageManager.getPackageInfo(context.packageName, 0)
             if (android.os.Build.VERSION.SDK_INT >= 28) info.longVersionCode else @Suppress("DEPRECATION") info.versionCode.toLong()
         }.getOrDefault(0L)
-        val pending = p.getStringSet(PENDING, emptySet()).orEmpty().toSet()
+        val pending = p.getStringSet(PENDING, emptySet()).orEmpty().toMutableSet()
         if (pending.isEmpty()) return
-        // the app died inside these steps last time
+        // the app died inside these steps last time; a named step explains the crash better than
+        // "while XR was starting", which is blamed only when nothing else was running
+        if (pending.size > 1) pending.remove(XR_START)
         val blocked = p.getStringSet(blockedKey(), emptySet()).orEmpty().toMutableSet().apply { addAll(pending) }
         p.edit().putStringSet(blockedKey(), blocked).remove(PENDING).commit()
         // a delegate's compilation cache may be what crashes: start it over
@@ -40,6 +46,9 @@ object NativeCrashGuard {
     private fun blockedKey() = "blocked_v$version"
 
     fun blocked(step: String): Boolean = prefs?.getStringSet(blockedKey(), emptySet())?.contains(step) == true
+
+    /** [blocked] for a step that runs a model on [accelerator] (GPU, NPU, NNAPI) or on the CPU. */
+    fun blockedModel(step: String, accelerator: Boolean): Boolean = (accelerator && cpuOnly) || blocked(step)
 
     /** Everything blocked on this phone, for the diagnostics screen. */
     fun blockedSteps(): Set<String> = prefs?.getStringSet(blockedKey(), emptySet()).orEmpty()

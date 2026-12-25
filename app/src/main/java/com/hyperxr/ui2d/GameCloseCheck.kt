@@ -91,7 +91,7 @@ fun GameCloseDialog(a: MainActivity) {
                 if (c.log.isNotEmpty()) TextButton(onClick = {
                     a.getSystemService(android.content.ClipboardManager::class.java)
                         ?.setPrimaryClip(android.content.ClipData.newPlainText("HyperMagic game log", (c.summary + "" + c.log.lines()).joinToString("\n")))
-                    android.widget.Toast.makeText(a, "Log copiado", android.widget.Toast.LENGTH_SHORT).show()
+                    android.widget.Toast.makeText(a, com.hyperxr.i18n.I18n.t("Log copiado"), android.widget.Toast.LENGTH_SHORT).show()
                 }) { Text("Copiar log") }
                 TextButton(onClick = { c.title = null }) { Text("Fechar") }
             }

@@ -1,7 +1,7 @@
 {
   "id": "com.hyperxr.calculator",
-  "name": "Calculadora",
-  "version": "1.0.0",
+  "name": "Calculator",
+  "version": "1.0.1",
   "sdk": 1,
   "mode": "window",
   "entry": "main.lua",

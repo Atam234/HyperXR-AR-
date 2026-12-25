@@ -24,6 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hyperxr.capabilities.XrModeResolver
+import com.hyperxr.diagnostics.NativeCrashGuard
 import com.hyperxr.handtracking.HandTrackingService
 import com.hyperxr.joycon.JoyConManager
 import com.hyperxr.launcher.BuiltinApps
@@ -41,7 +42,6 @@ internal fun MainActivity.update(f: (HyperSettings) -> HyperSettings) { app.sett
 fun HomeSection(a: MainActivity) {
     val caps = a.app.capabilities.last
     val decision = XrModeResolver.resolve(caps, XrModePreference.AUTO)
-    SectionCard("Idioma", "Português, English, Español, Русский") { LanguagePicker(a) }
     SectionCard("Experiência imersiva", "O HyperMagic sempre começa em realidade mista (a câmera mostra o seu ambiente). Dentro dele, o botão Modo VR na dock liga o ambiente virtual, escolhido no app Ambientes.") {
         KeyValue("Rastreamento de cabeça", decision.headTracking)
         if (decision.mode == com.hyperxr.capabilities.XrMode.VR_SBS) Note("Sem câmera utilizável agora: o modo VR fica sempre ligado.", HxColors.warn)
@@ -170,6 +170,9 @@ fun PerformanceSection(a: MainActivity) {
         ToggleRow("Modo de desempenho sustentado", p.sustainedPerformanceMode, caps.sustainedPerformance.detail.ifEmpty { "Evita picos que causam throttling" }) { v -> a.update { it.copy(performance = it.performance.copy(sustainedPerformanceMode = v)) } }
         ToggleRow("Resolução dinâmica", p.dynamicResolution) { v -> a.update { it.copy(performance = it.performance.copy(dynamicResolution = v)) } }
         ToggleRow("Reagir ao aquecimento", p.thermalThrottleAware) { v -> a.update { it.copy(performance = it.performance.copy(thermalThrottleAware = v)) } }
+        ToggleRow("Modo leve automático", p.autoLiteMode, "Em celulares com até 4 GB de RAM: menos resolução, câmera em 720p e mãos na CPU") { v -> a.update { it.copy(performance = it.performance.copy(autoLiteMode = v)) } }
+        var safe by remember { mutableStateOf(NativeCrashGuard.blocked(NativeCrashGuard.XR_START)) }
+        if (safe) ToggleRow("Início seguro", true, "O modo XR fechou sozinho ao iniciar: abre sem câmera e sem mãos. Desligue para tentar tudo de novo") { NativeCrashGuard.reset(); safe = false }
         ToggleRow("Modo de baixa latência", p.lowLatencyMode) { v -> a.update { it.copy(performance = it.performance.copy(lowLatencyMode = v)) } }
         SliderRow("Inferências de mão por segundo", p.handInferenceHz.toFloat(), 10f..60f, { "%.0f Hz".format(it) }, steps = 9) { v -> a.update { it.copy(performance = it.performance.copy(handInferenceHz = v.toInt())) } }
     }
@@ -412,6 +415,80 @@ fun NetworkSection(a: MainActivity) {
         ToggleRow("Baixar apenas em Wi-Fi", s.downloadsOnWifiOnly) { v -> a.update { it.copy(network = it.network.copy(downloadsOnWifiOnly = v)) } }
         ToggleRow("Apps web em modo desktop", s.webAppsDesktopMode, "Igual ao \"site para computador\" dos navegadores") { v -> a.update { it.copy(network = it.network.copy(webAppsDesktopMode = v)) } }
         Note("Pacotes .hyperx só acessam a rede com a permissão 'network' e apenas hosts HTTPS declarados no manifesto.")
+    }
+    GeminiCard(a)
+}
+
+/** The user's own Gemini key, the model and the speech language of the assistant. */
+@Composable
+private fun GeminiCard(a: MainActivity) {
+    val g = remember { com.hyperxr.assistant.GeminiSettings(a) }
+    var hasKey by remember { mutableStateOf(g.hasKey) }
+    var typed by remember { mutableStateOf("") }
+    var on by remember { mutableStateOf(g.enabled) }
+    var model by remember { mutableStateOf(g.model) }
+    var speech by remember { mutableStateOf(g.speechLanguage) }
+    var found by remember { mutableStateOf<List<String>>(emptyList()) }
+    var result by remember { mutableStateOf("") }
+    var testing by remember { mutableStateOf(false) }
+    val builtIn = com.hyperxr.assistant.GeminiClient.MODELS
+
+    fun test() {
+        testing = true; result = "Testando…"
+        Thread {
+            var ids = emptyList<String>()
+            val text = try {
+                ids = com.hyperxr.assistant.GeminiClient({ g.key }).models()
+                g.refused = false
+                "Chave aceita. Modelos disponíveis: ${ids.size}"
+            } catch (e: com.hyperxr.assistant.GeminiException) {
+                if (e.kind == com.hyperxr.assistant.GeminiException.Kind.KEY) g.refused = true
+                when {
+                    e.kind != com.hyperxr.assistant.GeminiException.Kind.KEY -> "Sem resposta do Gemini. Confira a internet e tente de novo."
+                    e.fromGoogle.isNotEmpty() -> "O Google reconheceu a chave, mas não permite o uso: ${e.fromGoogle}"
+                    else -> "O Google diz que esta chave está errada ou incompleta. Toque em Apagar a chave, copie a chave inteira com o botão de copiar do Google AI Studio e cole de novo."
+                }
+            }
+            a.runOnUiThread { found = ids; result = text; testing = false }
+        }.start()
+    }
+
+    SectionCard("Comandos de voz", "Já funcionam, sem chave e sem conta. No XR, toque em Voz e fale em tagalo ou inglês.") {
+        Note("\"Open YouTube\"  ·  \"Search for SpongeBob\"  ·  \"Click the first video\"  ·  \"Type hello\"  ·  \"Scroll down\"  ·  \"Go back\"", HxColors.text)
+        ChoiceRow("Idioma da fala", listOf("", "fil-PH", "en-US"), speech, { c ->
+            when (c) { "" -> "Automático"; "fil-PH" -> "Filipino (Tagalog)"; else -> "English" }
+        }) { v -> speech = v; g.speechLanguage = v }
+    }
+    SectionCard("Assistente Gemini (opcional)", "Fale ou digite um pedido no XR (botão Voz ou app Assistente) e o Gemini abre páginas, toca e digita por você.") {
+        if (hasKey) {
+            ToggleRow("Usar o Gemini", on) { v -> on = v; g.enabled = v }
+            val names = builtIn.map { it.id } + found.filter { id -> builtIn.none { it.id == id } }
+            val all = if (model.isEmpty() || model in names) names else names + model
+            ChoiceRow("Modelo", all, model.ifEmpty { builtIn[0].id }, { id -> builtIn.firstOrNull { it.id == id }?.label ?: id }) { v -> model = v; g.model = v }
+            builtIn.firstOrNull { it.id == model.ifEmpty { builtIn[0].id } }?.let { Note(it.note) }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { test() }, enabled = !testing) { Text("Testar a chave") }
+                OutlinedButton(onClick = { g.key = ""; hasKey = false; found = emptyList(); result = "" }) { Text("Apagar a chave") }
+            }
+        } else {
+            androidx.compose.material3.OutlinedTextField(typed, { typed = it }, Modifier.fillMaxWidth(), singleLine = true,
+                label = { Text("Chave de API do Gemini") }, visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
+            if (typed.isNotBlank() && !com.hyperxr.assistant.GeminiClient.looksLikeKey(com.hyperxr.assistant.GeminiClient.cleanKey(typed)))
+                Note("Isto não parece uma chave do Gemini. Ela começa com AIza ou AQ. e é uma sequência longa de letras e números.", HxColors.warn)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = {
+                    result = try { g.key = com.hyperxr.assistant.GeminiClient.cleanKey(typed); typed = ""; hasKey = g.hasKey; "" } catch (t: Throwable) { "Este celular não conseguiu guardar a chave." }
+                    if (hasKey) test()
+                }, enabled = typed.isNotBlank()) { Text("Salvar") }
+                OutlinedButton(onClick = {
+                    runCatching { a.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://aistudio.google.com/apikey"))) }
+                }) { Text("Criar chave grátis") }
+            }
+        }
+        if (result.isNotEmpty()) Note(result, HxColors.text)
+        if (g.refused && hasKey && !testing) Note("O Google recusou esta chave, então os comandos de voz sem chave respondem no lugar do Gemini. Não precisa fazer nada.", HxColors.text)
+        Note("A cada passo, uma foto da janela da frente e o seu pedido vão para o Google. No plano grátis o Google pode usar esses dados para melhorar os produtos: não use com senhas, banco ou conversas privadas abertos na janela.")
+        Note("Para não pagar nada, crie a chave num projeto do Google sem faturamento.")
     }
 }
 

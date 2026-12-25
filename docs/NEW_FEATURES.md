@@ -76,6 +76,38 @@ assistente.
 As instruções foram testadas no PC com os mesmos modelos Qwen 2.5 (versão transformers), não no
 celular.
 
+## Comandos de voz sem chave
+
+Voz (ou o app Assistente) entende tagalo, taglish e inglês com regras no próprio celular
+(`core/.../assistant/PageCommands.kt`): abrir apps e sites, pesquisar, tocar em botões, links e no
+"primeiro vídeo", digitar, rolar, voltar, pausar. Quem acha o botão na página é a extensão embutida
+`assets/pageext` (GeckoView) ou o mesmo script no WebView; o toque é um toque real na janela. Sem
+chave, conta ou download. Com um Gemini recusado, sem cota ou sem resposta, estes comandos assumem.
+
+## Gemini (opcional, online)
+
+Com uma chave de API do Gemini (Configurações 2D > Rede > Assistente Gemini), o assistente passa a
+usar o Gemini, que também **opera a janela da frente**: abre páginas, toca, digita e rola.
+
+- **Como funciona** (`core/.../assistant/GeminiAgent.kt`): tira uma foto da janela, pergunta o que
+  fazer, faz, espera carregar e olha de novo, até 8 passos por pedido. Cada passo é um pedido da
+  cota grátis; por isso o modelo é instruído a juntar várias ações num passo.
+- **Modelos** (`GeminiClient.kt`): Gemini 4 Hydrogen, Gemini Flash e Gemini Flash-Lite. Quando um
+  fica sem cota, sai do ar ou recusa o pedido, o próximo responde. "Testar a chave" lista os outros
+  modelos que a chave enxerga.
+- **Alcance:** o navegador, os apps web e apps Android abertos em janela pelo Shizuku. Não opera o
+  resto do celular nem as janelas de emulador.
+- **Segurança:** o modelo é instruído a pedir confirmação antes de comprar, enviar, apagar ou mudar
+  uma conta; com uma confirmação pendente o app não executa nada. Só abre links http(s), e não toca
+  numa janela que não viu. "Parar" (ou dizer "stop"/"tigil") interrompe.
+- **Privacidade:** a foto da janela e o pedido vão para o Google a cada passo. A chave fica cifrada
+  com o Android Keystore e só vai para a API do Google.
+- **Idioma:** responde no idioma do pedido; o do reconhecimento de fala é escolhido na mesma tela
+  (inclui filipino).
+
+Testado num emulador Android 11 com um servidor que imita a API (abrir página, tocar, digitar,
+confirmar, trocar de modelo sem cota). Ainda não testado com a API real nem num celular.
+
 # Compartilhar tela 16:9
 
 App **Compartilhar tela** na biblioteca. Uma câmera de espectador renderiza a cena numa imagem

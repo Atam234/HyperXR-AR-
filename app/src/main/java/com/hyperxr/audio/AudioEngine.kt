@@ -18,7 +18,7 @@ import kotlin.math.sin
  * synthesised sounds, so a sound is placed in front, behind, above or below; where it cannot start,
  * and for loaded files, equal-power stereo panning with inverse-distance attenuation.
  */
-class AudioEngine(private val context: Context) {
+class AudioEngine(private val context: Context, spatialEngine: Boolean = true) {
     private val pool = SoundPool.Builder()
         .setMaxStreams(24)
         .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_GAME).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
@@ -30,7 +30,7 @@ class AudioEngine(private val context: Context) {
     private val local = Vec3()
     /** SoundPool id -> Resonance sound, for the sounds that also live in the spatial engine. */
     private val nativeSounds = HashMap<Int, Int>()
-    private val hrtf = SpatialAudio.start()
+    private val hrtf = spatialEngine && SpatialAudio.start()
 
     fun load(file: File): Int = pool.load(file.absolutePath, 1)
 

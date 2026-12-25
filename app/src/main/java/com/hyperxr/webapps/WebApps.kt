@@ -94,7 +94,7 @@ class WebAppActivity : Activity() {
         web = WebView(this)
         WebAppConfig.configure(web, desktop)
         val status = TextView(this).apply { setTextColor(Color.rgb(255, 160, 170)); setPadding(24, 0, 24, 0) }
-        web.webViewClient = SafeWebClient { status.text = "Falha ao carregar: $it — tente o navegador externo" }
+        web.webViewClient = SafeWebClient { status.text = "Failed to load: $it — try the external browser" }
         web.webChromeClient = WebChromeClient()
         val bar = LinearLayout(this).apply {
             setBackgroundColor(Color.rgb(22, 22, 36))

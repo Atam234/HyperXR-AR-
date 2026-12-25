@@ -1,0 +1,178 @@
+package com.hypermagic.clear
+
+import com.hyperxr.math.Quat
+import com.hyperxr.math.Vec3
+import com.hyperxr.viewers.ViewerCatalog
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ClearTest {
+    @Test fun everyLensIsUndone() {
+        for (v in ViewerCatalog.all) { val l = Lens(v.k1, v.k2, v.screenToLensMm)
+            for (i in -30..30) { val t = i / 10f; assertEquals("${v.id} $t", t, l.seen(l.screen(t)), 0.002f) } }
+    }
+
+    @Test fun areaFindsThePlaceLookedAt() {
+        val a = Area(0.2f, 1f, 0.5f, -0.3f)
+        assertEquals(0.5f, a.u(0.2f), 1e-5f); assertEquals(0f, a.v(0.5f), 1e-5f); assertEquals(1f, a.v(-0.3f), 1e-5f)
+        assertTrue(a.contains(0.6f, 0f)); assertFalse(a.contains(0.8f, 0f)); assertFalse(a.contains(0f, 0.6f))
+    }
+
+    @Test fun aSignPressesWhatWasLookedAtBeforeTheHandCameUp() {
+        val m = Aim()
+        repeat(15) { m.update("youtube", 0f, 0f, 0f, false, 16f) }; assertEquals("youtube", m.key)
+        // the hand comes up and the look slips to the next button for a moment
+        repeat(20) { m.update("google", 0.1f, 0f, 0f, true, 16f) }; assertEquals("youtube", m.key)
+        repeat(60) { m.update(null, 0.3f, 0f, 0f, true, 16f) }; assertEquals("youtube", m.key)
+        // looking at another button on purpose, with the hand still up
+        repeat(45) { m.update("google", 0.1f, 0f, 0f, true, 16f) }; assertEquals("google", m.key)
+        repeat(120) { m.update(null, 0.3f, 0f, 0f, false, 16f) }; assertEquals(null, m.key)
+        // on a page the exact point counts
+        repeat(15) { m.update("page", 0.2f, 0.1f, 0.03f, false, 16f) }
+        repeat(20) { m.update("page", 0.26f, 0.02f, 0.03f, true, 16f) }
+        assertEquals(0.2f, m.a, 1e-4f); assertEquals(0.1f, m.y, 1e-4f)
+    }
+
+    @Test fun theWindowIsPutDownWhenTheHeadsetIsOn() {
+        val p = Placing()
+        repeat(200) { assertFalse(p.update(it * 0.05f, -1.4f, 0f, 16f)) }   // lying on the table, picked up
+        var n = 0; while (!p.update(1f, 0f, 0f, 16f)) n++
+        assertTrue(n in 70..80); assertTrue(p.done); assertFalse(p.update(1f, 0f, 0f, 16f))
+    }
+
+    @Test fun theRoomStaysInSightWhileWatching() {
+        // a usual phone camera, enlarged 1.35 times, and the largest size
+        val cam = 0.61f * 1.35f; val tall = 0.46f * 1.35f * 2
+        for (asp in listOf(4 / 3f, 16 / 9f)) for (size in listOf(1f, 1.4f)) {
+            val w = windowWidth(true, true, false, size, cam, tall * asp)
+            assertTrue(w < 2 * kotlin.math.atan(cam) * 0.75f); assertTrue(w / asp < tall * 0.75f); assertTrue(w >= 0.7f)
+        }
+        assertTrue(windowWidth(false, true, false, 1f, cam, tall) > 1.4f)
+    }
+
+    @Test fun trembleIsHeldAndTurnsAreFollowed() {
+        assertTrue(Head.gain(0.002f, 1 / 60f) < 0.12f)
+        assertTrue(Head.gain(0.1f, 1 / 60f) > 0.5f)
+    }
+
+    @Test fun phonesWithoutARealGyroscopeUseTheCamera() {
+        assertTrue(Head.isWeak(null, "")); assertTrue(Head.isWeak("Virtual Gyroscope", "")); assertTrue(Head.isWeak("GYROSCOPE", "vivo V2026"))
+        assertFalse(Head.isWeak("LSM6DSO Gyroscope", "SM-A515F")); assertFalse(Head.isWeak("Goldfish 3-axis Gyroscope", "sdk"))
+    }
+
+    @Test fun recenteringFacesForward() {
+        val q = Quat.fromAxisAngle(0f, 1f, 0f, 0.7f)
+        val f = Head.level(q, Quat()).mul(q, Quat()).rotate(Vec3(0f, 0f, -1f))
+        assertEquals(0f, f.x, 1e-4f); assertEquals(-1f, f.z, 1e-4f)
+    }
+
+    private val photos = javaClass.getResource("/hands.txt")!!.readText().lines().filter { it.isNotBlank() && it[0] != '#' }.map { l ->
+        val (n, a, b) = l.split(" | "); fun f(s: String) = s.trim().split(" ").map { it.toFloat() }.toFloatArray()
+        Triple(n, f(a), f(b))
+    }
+    private fun turned(p: FloatArray, deg: Double): FloatArray { val c = kotlin.math.cos(Math.toRadians(deg)).toFloat(); val s = kotlin.math.sin(Math.toRadians(deg)).toFloat()
+        return FloatArray(p.size) { val x = p[it and 1.inv()]; val y = p[it or 1]; if (it and 1 == 0) x * c - y * s else x * s + y * c } }
+
+    /** Signals for taps given as (down, up) times in ms. */
+    private fun signals(vararg taps: Pair<Long, Long>, name: String = "TAP"): List<String> {
+        val out = ArrayList<String>(); var now = 0L; val todo = ArrayList<Pair<Long, () -> Unit>>()
+        val r = TapReader({ ms, f -> todo += now + ms to f }) { out += it }
+        for ((d, u) in taps) { todo += d to { r.down(name, d) }; todo += u to { r.up(name) } }
+        while (todo.isNotEmpty()) { val n = todo.minByOrNull { it.first }!!; todo.remove(n); now = n.first; n.second() }
+        return out
+    }
+
+    @Test fun tapsOnTheEarphonesAreCounted() {
+        assertEquals(listOf("TAP"), signals(0L to 50L)); assertEquals(listOf("TAPx2"), signals(0L to 50L, 300L to 350L))
+        assertEquals(listOf("TAPx3"), signals(0L to 50L, 300L to 350L, 600L to 650L)); assertEquals(listOf("TAP_HOLD"), signals(0L to 1500L))
+        assertEquals(listOf("TAP", "TAP"), signals(0L to 50L, 1000L to 1050L)); assertEquals("two codes", listOf("TAP"), signals(0L to 20L, 40L to 60L))
+        assertEquals(listOf("NEXT"), signals(0L to 50L, name = "NEXT"))
+        for (c in listOf(79, 85, 126, 127, 86)) assertEquals("TAP", TapReader.name(c))
+        assertEquals("NEXT", TapReader.name(87)); assertEquals("PREVIOUS", TapReader.name(88)); assertEquals(null, TapReader.name(24))
+    }
+
+    @Test fun leftAndRightAreLearned() {
+        // each side sends its own signals
+        val m = TapReader.learn("PREVIOUS", "VOLUME_DOWN", "VOICE", "TAP")
+        assertEquals(mapOf("TAP" to Tap.PRESS, "PREVIOUS" to Tap.UP, "VOLUME_DOWN" to Tap.DOWN, "VOICE" to Tap.MIC), m)
+        assertEquals(m, TapReader.read(TapReader.write(m))); assertEquals(emptyMap<String, Tap>(), TapReader.read(""))
+        // both sides send the same: pressing stays
+        assertEquals(mapOf("TAP" to Tap.PRESS, "PREVIOUS" to Tap.DOWN), TapReader.learn("TAP", "PREVIOUS", null, "TAP"))
+    }
+
+    @Test fun holdingMovesTheWindowThatIsLookedAt() {
+        assertEquals(Tap.MOVE, TapReader.hold(apart = false, typing = false, onWindow = true))
+        // there is something to type into, nothing is looked at, or the right side has its own hold
+        assertEquals(Tap.MIC, TapReader.hold(false, true, true)); assertEquals(Tap.MIC, TapReader.hold(false, false, false)); assertEquals(Tap.MIC, TapReader.hold(true, false, true))
+        assertEquals(Tap.MOVE, TapReader.learn("A", "B", "C", "TAP", "VOICE")["VOICE"])
+        assertEquals("both sides hold alike", Tap.MIC, TapReader.learn("A", "B", "VOICE", "TAP", "VOICE")["VOICE"])
+    }
+
+    @Test fun picturesAreShownInEvenSteps() {
+        val r = java.util.Random(5); val p = Pacer(); var wait = 0L
+        for (i in 1..900) {
+            val stamp = 1_000_000_000L + i * 33_333_333L
+            // ready 40 to 58 ms after it was taken, now and then much later
+            val now = stamp + 40_000_000L + r.nextInt(18_000_000) + if (i % 97 == 0) 30_000_000L else 0L
+            val at = p.at(stamp, now); assertTrue(at >= now && at - now <= 20_000_000L); wait += at - now
+            assertEquals("the same picture again", 0L, p.at(stamp, now + 5))
+        }
+        println("uneven ${p.uneven} of ${p.steps}, before ${p.unevenBefore}, waits ${wait / 900 / 1000} us")
+        assertTrue("${p.uneven} of ${p.unevenBefore}", p.uneven * 5 < p.unevenBefore)
+    }
+
+    /** Taps found in [ms] of acceleration [f] (added to gravity), read [hz] times a second with a little noise. */
+    private fun taps(hz: Int, ms: Int, f: (Float) -> Float): Int {
+        val k = KnockFinder(); val r = java.util.Random(1); var n = 0
+        for (i in 0 until ms * hz / 1000) { val t = i * 1000f / hz
+            if (k.update(f(t) * 0.5f + r.nextGaussian().toFloat() * 0.05f, 9.8f + r.nextGaussian().toFloat() * 0.05f, f(t) * 0.85f, (t * 1e6f).toLong() + 1)) n++ }
+        return n
+    }
+    /** A plastic box struck at [at] ms: it rings and is still again within some hundredths of a second. */
+    private fun strike(t: Float, at: Float, size: Float) = if (t < at) 0f else size * kotlin.math.exp(-(t - at) / 14f) * kotlin.math.cos((t - at) * 0.22f)
+
+    @Test fun aTapOnTheHeadsetPressesOnce() {
+        for (hz in listOf(50, 100, 200)) for (size in listOf(5f, 10f, 20f)) {
+            // wherever the tap falls between two readings
+            val got = (0..19).map { p -> taps(hz, 3000) { strike(it, 1003f + p, size) + strike(it, 1803f + p, size) } }
+            println("taps, $hz Hz, $size m/s2: ${got.sum()} of 40")
+            assertTrue(got.all { it <= 2 })
+            assertTrue("$hz Hz, $size: $got", got.sum() >= when { size < 10f -> 24; hz == 50 -> 38; else -> 40 })
+        }
+    }
+
+    @Test fun movingTheHeadIsNotATap() {
+        for (hz in listOf(50, 100, 200)) {
+            for (period in listOf(300f, 500f, 900f)) assertEquals("turning, $hz Hz, $period", 0, taps(hz, 6000) { if (it < 1000) 0f else 3f * kotlin.math.sin((it - 1000) / period * 6.283f) })
+            // handling the headset: many jolts, one after the other
+            assertEquals("handling, $hz Hz", 0, taps(hz, 3000) { t -> (0..18).sumOf { strike(t, 1000f + it * 95f, 6f).toDouble() }.toFloat() })
+            assertEquals("loud sound, $hz Hz", 0, taps(hz, 3000) { 0.4f * kotlin.math.sin(it * 0.9f) })
+        }
+    }
+
+    @Test fun anyButtonOfARemotePresses() {
+        for (c in listOf(96, 97, 99, 100, 108, 109, 4, 66, 23, 27, 62, 188)) assertTrue("$c", Headset.presses(c, false, false))
+        for (c in listOf(3, 25, 19, 20, 21, 22, 0)) assertFalse("$c", Headset.presses(c, false, false))
+        // a full keyboard: letters stay letters, and Enter belongs to the text that is being typed
+        assertFalse(Headset.presses(29, true, false)); assertFalse(Headset.presses(66, true, true)); assertTrue(Headset.presses(66, true, false))
+    }
+
+
+    @Test fun onlyAnOpenPalmCounts() {
+        val palms = photos.filter { (_, a, b) -> Signs.palm(b) }.map { it.first }
+        println("open palms: $palms of ${photos.map { it.first }}")
+        assertTrue("left_hands" in palms && "right_hands" in palms)
+        for (n in listOf("thumb_up", "victory", "pointing_up", "fist")) assertFalse(n, n in palms)
+        val back = photos.first { it.first == "left_hands" && Signs.palm(it.third) }.second
+        assertFalse(Signs.inside(back, false)); assertTrue(Signs.inside(photos.first { it.first == "thumb_up" }.second, true))
+    }
+
+    @Test fun thePalmTakesTheWindowOnPurpose() {
+        val l = PalmLogic()
+        repeat(2) { l.update(true, 100f) }; assertFalse(l.holding); repeat(3) { l.update(true, 100f) }; assertTrue(l.holding)
+        repeat(3) { l.update(false, 100f) }; assertTrue("a missed look", l.holding); repeat(6) { l.update(false, 100f) }; assertFalse(l.holding)
+        repeat(40) { l.update(true, 100f, it * 0.15f, 0f) }; assertFalse("a waving hand", l.holding)
+    }
+}

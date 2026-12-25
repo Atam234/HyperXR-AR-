@@ -79,7 +79,7 @@ class CameraPassthrough(private val context: Context) : CameraImageSource {
 
     /** GL thread: create the OES texture, then open the camera. */
     @SuppressLint("MissingPermission")
-    fun start(cpuSize: Size = Size(640, 480)) {
+    fun start(cpuSize: Size = Size(640, 480), maxWidth: Int = Int.MAX_VALUE) {
         textureId = Gl.externalTexture()
         val cm = context.getSystemService(CameraManager::class.java)
         val id = cm.cameraIdList.firstOrNull {
@@ -96,6 +96,7 @@ class CameraPassthrough(private val context: Context) : CameraImageSource {
         // together with the small hand-tracking stream, the next size down is tried.
         val maxFrameNs = (1_000_000_000L / fpsRange.upper) * 102 / 100
         sizes = map.getOutputSizes(SurfaceTexture::class.java)
+            .filter { it.width <= maxWidth }
             .filter { it.width * 9 == it.height * 16 || it.width * 3 == it.height * 4 }
             .filter { sz -> runCatching { map.getOutputMinFrameDuration(SurfaceTexture::class.java, sz) }.getOrDefault(0L).let { it == 0L || it <= maxFrameNs } }
             .sortedWith(compareBy({ -(it.width * it.height) }, { if (it.width * 9 == it.height * 16) 0 else 1 }))
@@ -132,7 +133,7 @@ class CameraPassthrough(private val context: Context) : CameraImageSource {
         cm.openCamera(id, object : CameraDevice.StateCallback() {
             override fun onOpened(d: CameraDevice) {
                 device = d
-                openSession(d, fpsRange, 0)
+                guarded { openSession(d, fpsRange, 0) }
             }
             override fun onDisconnected(d: CameraDevice) { d.close(); device = null }
             override fun onError(d: CameraDevice, e: Int) { error = "Camera error $e"; d.close(); device = null }
@@ -143,6 +144,11 @@ class CameraPassthrough(private val context: Context) : CameraImageSource {
     /** The picture size the camera actually runs at (for diagnostics). */
     @Volatile var runningSize: Size? = null; private set
 
+    /** Camera callbacks: a driver that throws (closed, disconnected, unsupported request) must not close the app. */
+    private inline fun guarded(body: () -> Unit) {
+        try { body() } catch (t: Throwable) { error = "Camera: ${t.message}"; Diagnostics.log("Passthrough camera: $t") }
+    }
+
     private fun openSession(d: CameraDevice, fpsRange: Range<Int>, attempt: Int) {
         val size = sizes.getOrNull(attempt) ?: run { error = "Camera session configuration failed"; return }
         surfaceTexture?.setDefaultBufferSize(size.width, size.height)
@@ -151,7 +157,7 @@ class CameraPassthrough(private val context: Context) : CameraImageSource {
         val targets = listOf(surface!!, reader!!.surface)
         @Suppress("DEPRECATION")
         d.createCaptureSession(targets, object : CameraCaptureSession.StateCallback() {
-            override fun onConfigured(s: CameraCaptureSession) {
+            override fun onConfigured(s: CameraCaptureSession) = guarded {
                 session = s
                 runningSize = size
                 Diagnostics.log("Passthrough camera: ${size.width}x${size.height} @ ${fpsRange.upper} fps (video mode)")
@@ -169,7 +175,7 @@ class CameraPassthrough(private val context: Context) : CameraImageSource {
             }
             override fun onConfigureFailed(s: CameraCaptureSession) {
                 Diagnostics.log("Passthrough camera: ${size.width}x${size.height} refused, trying smaller")
-                handler.post { openSession(d, fpsRange, attempt + 1) }
+                handler.post { guarded { openSession(d, fpsRange, attempt + 1) } }
             }
         }, handler)
     }

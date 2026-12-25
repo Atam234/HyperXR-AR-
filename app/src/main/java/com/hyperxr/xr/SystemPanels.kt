@@ -107,7 +107,7 @@ class QuickSettingsPanel(private val a: LauncherActions, private val activity: a
         status("battery_full", battery.substringBefore(' ').ifEmpty { "—" })
         status("back_hand", if (a.handStatus.contains("sem", true) || a.handStatus.contains("parad", true)) "—" else "ok")
         if (a.hyperConnectStatus.isNotEmpty() && !a.hyperConnectStatus.contains("desligad", true)) status("sports_esports", "on")
-        val loc = java.util.Locale.forLanguageTag(com.hyperxr.i18n.I18n.language)
+        val loc = java.util.Locale.ENGLISH
         val date = android.icu.text.SimpleDateFormat(android.text.format.DateFormat.getBestDateTimePattern(loc, "EEEdMMM"), loc).format(java.util.Date())
         c.label(date, c.w / 2 - 120f, 30f, 23f, XrTheme.text, maxWidth = 240f, maxLines = 1)
         c.button("cfg", "Configurações", c.w - c.pad - 300f, 20f, 300f, 54f, icon = Glyphs.get("settings")) { open("settings") }

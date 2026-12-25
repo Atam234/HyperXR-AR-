@@ -21,13 +21,13 @@ class RuntimeTestActivity : Activity() {
             textSize = 16f
             gravity = Gravity.CENTER_VERTICAL
             setPadding(48, 48, 48, 48)
-            text = "Iniciando o runtime HyperMagic… coloque o celular no visor: marcadores coloridos ficam fixos no espaço ao redor."
+            text = "Starting the HyperMagic runtime… put the phone in the viewer: coloured markers stay fixed in the space around you."
         }
         setContentView(text)
         val seconds = intent.getIntExtra(EXTRA_SECONDS, 15)
         Thread({
-            val report = try { OpenXrNative.nativeRuntimeSelfTest(this, seconds) } catch (t: Throwable) { "Falha: ${t.message}" }
-            runOnUiThread { text.text = "Teste do runtime HyperMagic\n\n$report\n\nToque em voltar para sair." }
+            val report = try { OpenXrNative.nativeRuntimeSelfTest(this, seconds) } catch (t: Throwable) { "Failed: ${t.message}" }
+            runOnUiThread { text.text = "HyperMagic runtime test\n\n$report\n\nPress back to leave." }
         }, "hx-runtime-test").start()
     }
 

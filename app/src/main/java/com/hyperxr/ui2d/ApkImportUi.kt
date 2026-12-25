@@ -208,8 +208,8 @@ fun ApkImportDialog(a: MainActivity) {
             Row {
                 if (r != null || s.status != null) TextButton(onClick = {
                     a.getSystemService(android.content.ClipboardManager::class.java)
-                        ?.setPrimaryClip(android.content.ClipData.newPlainText("HyperMagic APK", s.reportText()))
-                    android.widget.Toast.makeText(a, "Relatório copiado", android.widget.Toast.LENGTH_SHORT).show()
+                        ?.setPrimaryClip(android.content.ClipData.newPlainText("HyperMagic APK", com.hyperxr.i18n.I18n.t(s.reportText())))
+                    android.widget.Toast.makeText(a, com.hyperxr.i18n.I18n.t("Relatório copiado"), android.widget.Toast.LENGTH_SHORT).show()
                 }) { Text("Copiar relatório") }
                 TextButton(enabled = !s.busy, onClick = { s.open = false }) { Text("Fechar") }
             }

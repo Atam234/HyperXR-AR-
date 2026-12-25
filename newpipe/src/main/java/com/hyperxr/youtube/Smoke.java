@@ -3,7 +3,7 @@ package com.hyperxr.youtube;
 /** Manual check against the live service: ./gradlew :newpipe:ytSmoke */
 public final class Smoke {
     public static void main(final String[] args) throws Exception {
-        XrYouTube.init("pt", "BR");
+        XrYouTube.init("en", "US");
         for (final String[] c : XrYouTube.categories()) System.out.println("category " + c[0] + " = " + c[1]);
         final XrYouTube.Results r = XrYouTube.search("4k 60fps nature");
         System.out.println("search: " + r.videos.size() + " videos, more=" + r.hasMore());

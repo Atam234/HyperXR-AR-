@@ -140,7 +140,8 @@ class HandTrackingService(private val context: Context) {
      * Creates the engine on the worker thread: NNAPI = HyperXR's own tracker on the NPU, otherwise
      * MediaPipe (GPU, CPU fallback). Returns false only if the model asset is missing.
      */
-    fun start(backend: InferenceBackend): Boolean {
+    fun start(requested: InferenceBackend): Boolean {
+        val backend = if (com.hyperxr.diagnostics.NativeCrashGuard.cpuOnly) InferenceBackend.CPU else requested
         backendRequested = backend
         val hasModel = try { context.assets.openFd(MODEL_ASSET).close(); true } catch (t: Throwable) { false }
         if (!hasModel) { status = "Modelo $MODEL_ASSET ausente do APK"; return false }

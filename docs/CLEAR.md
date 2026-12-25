@@ -1,0 +1,49 @@
+# HyperMagic Clear
+
+A small, separate app (`com.hypermagic.clear`, module `:clear`) that installs beside HyperMagic. It
+shows websites and the phone's own videos as large windows in the room, in a phone headset. It is
+made for phones with about 4 GB of memory, including phones without a real gyroscope.
+
+- One drawing pass at the full resolution of the screen; the lens correction is in the vertex shader.
+- The resolution never drops. If the phone cannot keep up, sharpening goes first, then extra samples.
+- Without a real gyroscope the head is followed with the camera picture (`Head.kt`).
+- Windows are drawn with the rotation of the very camera picture that is shown (`PoseTrail.kt`), so they stay on the room.
+- While the phone rests by its motion sensors, nothing in the camera picture moves the windows (`StillHold.kt`).
+- The open palm carries the window, whichever way the fingers point (`Hands.kt`, `Signs.kt`, Google's MediaPipe model, Apache 2.0, on the
+  phone). Holding the headset's button while looking at the window, or Move, makes it go with the look until the next press. The model runs only while something with the colour of skin is in sight.
+- The same colour (`SkinMask.kt`) keeps the hand out of head tracking: on a bare wall it would be nearly all there is to follow.
+- One drawing for each camera picture, once its own rotation is measured, and shown a fixed time after it was taken (`Pacer.kt`), so steps are even. Phones with 4 GB or less start with a 960x720 camera and without extra samples.
+- Earphones: once press, twice down, three times up, hold for the mic; or taught per side on the first screen (`Taps.kt`), since
+  Bluetooth does not tell which side was tapped.
+- A finger tap on the headset presses what is looked at (`Knock.kt`): a short jolt in the accelerometer with quiet around it.
+- The first screen shows what reached the app the last time (taps, headset keys, hands), to find what fails on a phone.
+- Volume up, and the button of Bluetooth earphones or a small remote presses what is looked at; their next and previous scroll (`Headset.kt`).
+  Silence is played while the AR view is open, or Android would give the button to another app.
+- Nothing is pressed by looking alone.
+- A hand in the picture is left out of the head tracking, so windows do not follow it. After a quick turn, or after leaving
+  the app, the room is recognised again (`VisualGyro.robust`).
+- Type mic turns speech into text in the page.
+- While the camera is on, windows cover at most about 70% of its picture, so the room stays in sight.
+- No assistant, emulators, app patching or installing, Shizuku, notification access or file access.
+
+Test builds take typed commands: `adb shell am start -n com.hypermagic.clear/.ArActivity --es say "'open youtube'"`.
+
+## For Google Play
+
+The app targets API 36 and asks for three permissions: camera, microphone and internet. Publishing
+still needs a developer account, a private signing key (see `clear/build.gradle.kts`), the Data
+safety form and a review by Google, which can say no.
+
+## Privacy policy
+
+HyperMagic Clear has no account, no ads and no tracking, and its makers receive nothing.
+
+- **Camera:** shows your room and follows your head, and your open palm when you carry a window, on the phone itself. Pictures are used at once and never saved or sent.
+- **Microphone:** used only after you press Voice, Type mic or Search mic. The phone's own speech service (usually Google's)
+  turns speech into text and may send the sound to its servers under its own privacy policy.
+- **Websites:** open in Android System WebView and follow their own privacy policies. Cookies stay on
+  the phone; clearing the app's data deletes them.
+- **Videos:** only those you pick. They are played on the phone and not copied or sent.
+- **Settings:** kept on the phone and removed when the app is uninstalled.
+
+Questions: open an issue in this repository.
