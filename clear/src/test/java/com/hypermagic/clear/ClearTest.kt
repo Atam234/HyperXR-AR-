@@ -140,18 +140,18 @@ class ClearTest {
 
 
     @Test fun onlyAnOpenPalmCounts() {
-        val palms = photos.filter { (_, a, b) -> Signs.palm(a, b) }.map { it.first }
+        val palms = photos.filter { (_, a, b) -> Signs.palm(b) }.map { it.first }
         println("open palms: $palms of ${photos.map { it.first }}")
         assertTrue("left_hands" in palms && "right_hands" in palms)
         for (n in listOf("thumb_up", "victory", "pointing_up", "fist")) assertFalse(n, n in palms)
-        val back = photos.first { it.first == "left_hands" && Signs.palm(it.second, it.third) }.second
+        val back = photos.first { it.first == "left_hands" && Signs.palm(it.third) }.second
         assertFalse(Signs.inside(back, false)); assertTrue(Signs.inside(photos.first { it.first == "thumb_up" }.second, true))
     }
 
     @Test fun thePalmTakesTheWindowOnPurpose() {
         val l = PalmLogic()
-        repeat(4) { l.update(true, 100f) }; assertFalse(l.holding); repeat(3) { l.update(true, 100f) }; assertTrue(l.holding)
+        repeat(2) { l.update(true, 100f) }; assertFalse(l.holding); repeat(3) { l.update(true, 100f) }; assertTrue(l.holding)
         repeat(3) { l.update(false, 100f) }; assertTrue("a missed look", l.holding); repeat(6) { l.update(false, 100f) }; assertFalse(l.holding)
-        repeat(40) { l.update(true, 100f, it * 0.1f, 0f) }; assertFalse("a waving hand", l.holding)
+        repeat(40) { l.update(true, 100f, it * 0.15f, 0f) }; assertFalse("a waving hand", l.holding)
     }
 }

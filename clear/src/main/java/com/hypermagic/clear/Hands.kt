@@ -21,7 +21,7 @@ import kotlin.math.hypot
 
 /**
  * Finds an open palm in the small camera picture, on the phone itself, on its own thread. It works only
- * after Move was pressed: the rest of the time it costs nothing.
+ * while something with the colour of skin is in sight: the rest of the time it costs nothing.
  */
 class Hands(private val context: Context, private val head: Head, private val onFail: () -> Unit) {
     /** Where an open palm points in the room: direction and height like [Area]. */
@@ -41,6 +41,9 @@ class Hands(private val context: Context, private val head: Head, private val on
     @Volatile var rest = 0L
     /** Whether to look for a hand. */
     @Volatile var on = false; set(v) { if (field != v) { field = v; if (!v) rest() } }
+    /** Something with the colour of skin is in the picture. */
+    @Volatile var near = false
+    private var farAt = 0L
 
     /** Test builds: a picture to look at instead of the camera's. */
     @Volatile var photo: android.graphics.Bitmap? = null
@@ -60,6 +63,9 @@ class Hands(private val context: Context, private val head: Head, private val on
 
     /** Takes a copy of the picture when it is time for another look. Camera thread. */
     fun offer(img: Image, tan: Float) {
+        // a hand that left is let go of at once
+        if (!near && points == null && photo == null) { if (seen || palm != null) { if (farAt == 0L) farAt = SystemClock.uptimeMillis() else if (SystemClock.uptimeMillis() - farAt > 300) rest() }; return }
+        farAt = 0L
         if (!on || failed || busy || rest < 0 || SystemClock.uptimeMillis() < nextAt) return
         busy = true
         val w = img.width; val h = img.height
@@ -128,7 +134,7 @@ class Hands(private val context: Context, private val head: Head, private val on
         } else {
             misses = 0
             val xy = FloatArray(42) { if (it % 2 == 0) p[it] else p[it] * asp }
-            open = (Signs.palm(xy, world) || name == "Open_Palm") && (side == null || Signs.inside(xy, side == "Right"))
+            open = (Signs.palm(world) || name == "Open_Palm") && (logic.holding || side == null || Signs.inside(xy, side == "Right"))
             val d = at.rotate(Vec3((p[18] - 0.5f) * 2 * tan, (0.5f - p[19]) * 2 * tan * asp, -1f))
             x = atan2(d.x, -d.z); y = d.y / hypot(d.x, d.z).coerceAtLeast(0.05f)
             seen = true
@@ -141,7 +147,7 @@ class Hands(private val context: Context, private val head: Head, private val on
         if (!logic.holding) palm = null
         else if (open) palm = Palm(x, y)
         // leaves at least as much time to everything else while there is no hand
-        nextAt = now + if (seen) 25 else maxOf(130L, now - t0) + rest
+        nextAt = now + (if (seen) maxOf(30L, now - t0) else maxOf(130L, now - t0)) + rest
         if (rest > 0) Log.i("ClearHands", "open $open in ${now - t0} ms, palm ${palm?.a} ${palm?.y}")
     }
 }

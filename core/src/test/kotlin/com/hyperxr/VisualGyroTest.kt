@@ -1,6 +1,7 @@
 package com.hyperxr
 
 import com.hyperxr.headtracking.GrayImage
+import com.hyperxr.headtracking.SkinMask
 import com.hyperxr.headtracking.VisualGyro
 import com.hyperxr.math.Quat
 import com.hyperxr.math.Vec3
@@ -157,6 +158,36 @@ class VisualGyroTest {
             worst = maxOf(worst, VisualGyro.angleDeg(g.orientation, expected(yawPitch(0f, 0f), o)))
         }
         return worst
+    }
+
+    @Test fun aHandFoundByItsSkinDoesNotCarryABareWallAway() {
+        fun visit(masked: Boolean, turn: Float): Float {
+            plain = true
+            val g = VisualGyro(f, f, w / 2f, h / 2f, robust = true); val sk = SkinMask(); var worst = 0f
+            for (i in 0..59) {
+                val hy = if (i < 10) 200 else if (i < 22) 200 - (i - 10) * 11 else if (i < 48) 70 else 70 + (i - 48) * 14
+                val hx = if (i in 28..47) 80 + (i - 28) * 3 else 80; val r = 38
+                val m = sk.look(i * 33_333_333L) { x, y -> val dx = x * w - hx; val dy = y * h - hy; dx * dx + dy * dy < r * r || (dy > 0 && kotlin.math.abs(dx) < r * 0.6f) }
+                g.mask = if (masked) m else null
+                val o = yawPitch(turn * i, 0f)
+                g.process(withHand(render(o), hx, hy, r), i * 33_333_333L)
+                worst = maxOf(worst, VisualGyro.angleDeg(g.orientation, expected(yawPitch(0f, 0f), o)))
+            }
+            return worst
+        }
+        val still = visit(true, 0f); val turning = visit(true, 0.5f)
+        println("skin mask: still $still, turning $turning, without ${visit(false, 0f)}")
+        assertTrue("still $still deg", still < 0.5f); assertTrue("turning $turning deg", turning < 2f)
+    }
+
+    @Test fun skinIsToldFromTheRoomAndARoomOfItsColourIsLeftAlone() {
+        assertTrue(SkinMask.skin(101, 111, 149)); assertTrue(SkinMask.skin(110, 110, 149))
+        assertTrue(!SkinMask.skin(181, 121, 129)); assertTrue(!SkinMask.skin(77, 127, 126))
+        val k = SkinMask(); assertTrue(k.look(1L) { _, _ -> false } == null)
+        assertTrue(k.look(2L) { x, _ -> x > 0.5f } != null)
+        var last: ByteArray? = null
+        for (i in 1..400) last = k.look(2L + i * 33_333_333L) { x, _ -> x > 0.5f }
+        assertTrue("a wooden wall is not a hand", last == null && k.useless)
     }
 
     @Test fun aCloseHandDoesNotCarryTheRoomAway() {

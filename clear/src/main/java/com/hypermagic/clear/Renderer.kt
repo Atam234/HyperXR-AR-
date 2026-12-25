@@ -38,6 +38,8 @@ class Scene {
  */
 class Renderer(private val scene: Scene, private val before: (Renderer) -> Unit, private val ready: (camera: SurfaceTexture, page: SurfaceTexture, movie: SurfaceTexture) -> Unit) : GLSurfaceView.Renderer {
     class Stream { var tex = 0; var st: SurfaceTexture? = null; val waiting = java.util.concurrent.atomic.AtomicInteger(); @Volatile var has = false; val m = FloatArray(16); var stamp = 0L }
+    /** A new picture of the room is there. */
+    @Volatile var onCamera: () -> Unit = {}
     val camera = Stream(); val page = Stream(); val movie = Stream()
     @Volatile var lens = Lens(0.22f, 0.24f, 42f)
     @Volatile var eyesMm = 63f
@@ -67,7 +69,7 @@ class Renderer(private val scene: Scene, private val before: (Renderer) -> Unit,
             glBindTexture(OES, s.tex)
             glTexParameteri(OES, GL_TEXTURE_MIN_FILTER, GL_LINEAR); glTexParameteri(OES, GL_TEXTURE_MAG_FILTER, GL_LINEAR)
             glTexParameteri(OES, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE); glTexParameteri(OES, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE)
-            s.st = SurfaceTexture(s.tex).also { it.setOnFrameAvailableListener { _ -> s.waiting.incrementAndGet() } }
+            s.st = SurfaceTexture(s.tex).also { it.setOnFrameAvailableListener { _ -> s.waiting.incrementAndGet(); if (s === camera) onCamera() } }
         }
         ready(camera.st!!, page.st!!, movie.st!!)
     }

@@ -1,6 +1,7 @@
 package com.hypermagic.clear
 
 import android.app.Activity
+import android.app.ActivityManager
 import android.content.Intent
 import android.graphics.SurfaceTexture
 import android.media.AudioManager
@@ -50,6 +51,8 @@ class ArActivity : Activity() {
     private lateinit var eye: Eye
     private lateinit var hands: Hands
     private lateinit var headset: Headset
+    /** A small phone (4 GB or less): what cannot be seen on its screen is left out from the start. */
+    private val light by lazy { ActivityManager.MemoryInfo().let { getSystemService(ActivityManager::class.java).getMemoryInfo(it); it.totalMem < 4_600_000_000L } }
     private lateinit var knock: Knock
     private var knocks = 0
     private lateinit var gl: GLSurfaceView
@@ -79,7 +82,7 @@ class ArActivity : Activity() {
         prefs = Prefs(this); size = prefs.size; view = if (checkSelfPermission(android.Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED) 0 else 2
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         if (Build.VERSION.SDK_INT >= 28) window.attributes = window.attributes.apply { layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES }
-        head = Head(this, debuggable && intent.getBooleanExtra("cam", false)); hands = Hands(this, head) { ui.post { say("The palm does not work on this phone. Look at a place and press") } }; eye = Eye(this, head, hands); voice = Voice(this)
+        head = Head(this, debuggable && intent.getBooleanExtra("cam", false)); hands = Hands(this, head) { ui.post { say("The palm does not work on this phone. Look at a place and press") } }; eye = Eye(this, head, hands, light); hands.on = true; voice = Voice(this)
         // the tap itself shakes the look a little: what was looked at just before counts
         knock = Knock(this, ui) { knocks++; Log.i(TAG, "knock"); // a tap on an earphone shakes the phone too: what the earphone sends counts then
             val at = SystemClock.uptimeMillis()
@@ -93,9 +96,12 @@ class ArActivity : Activity() {
         renderer = Renderer(scene, ::frame) { c, p, m -> runOnUiThread { surfaces(c, p, m) } }
         gl = GLSurfaceView(this).apply {
             setEGLContextClientVersion(3)
-            setEGLConfigChooser(Smooth())
+            setEGLConfigChooser(Smooth(if (light) listOf(0) else listOf(4, 2, 0)))
             preserveEGLContextOnPause = true
             setRenderer(renderer)
+            if (light) renderer.quality = 1
+            // one picture of the room, one drawing: even steps, and no work for the same picture twice
+            renderer.onCamera = { cameraAt = SystemClock.uptimeMillis(); requestRender() }
         }
         setContentView(gl)
         gl.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ -> optics(v.width) }
@@ -105,9 +111,9 @@ class ArActivity : Activity() {
     }
 
     /** Edges smoothed by the GPU itself, which costs little on phone chips. */
-    private class Smooth : GLSurfaceView.EGLConfigChooser {
+    private class Smooth(private val tries: List<Int>) : GLSurfaceView.EGLConfigChooser {
         override fun chooseConfig(egl: EGL10, d: EGLDisplay): EGLConfig {
-            for (samples in listOf(4, 2, 0)) {
+            for (samples in tries) {
                 val want = intArrayOf(EGL10.EGL_RED_SIZE, 8, EGL10.EGL_GREEN_SIZE, 8, EGL10.EGL_BLUE_SIZE, 8, EGL10.EGL_RENDERABLE_TYPE, 0x40,
                     EGL10.EGL_SAMPLE_BUFFERS, if (samples > 0) 1 else 0, EGL10.EGL_SAMPLES, samples, EGL10.EGL_NONE)
                 val out = arrayOfNulls<EGLConfig>(1); val n = IntArray(1)
@@ -126,6 +132,18 @@ class ArActivity : Activity() {
         renderer.lens = Lens(v.k1, v.k2, v.screenToLensMm)
     }
 
+    @Volatile private var cameraAt = 0L
+    /** Draws by the clock while the camera gives no pictures. */
+    private val beat = object : Runnable {
+        override fun run() {
+            if (!resumed) return
+            val byCamera = view < 2 && SystemClock.uptimeMillis() - cameraAt < 250
+            val want = if (byCamera) GLSurfaceView.RENDERMODE_WHEN_DIRTY else GLSurfaceView.RENDERMODE_CONTINUOUSLY
+            if (gl.renderMode != want) gl.renderMode = want
+            ui.postDelayed(this, 200)
+        }
+    }
+
     private fun surfaces(c: SurfaceTexture, p: SurfaceTexture, m: SurfaceTexture) {
         cameraTexture = c; page.attach(p); movie.attach(m)
         if (resumed) { eye.stop(); eye.start(c, view < 2) }
@@ -138,14 +156,14 @@ class ArActivity : Activity() {
         head.rotation = d?.rotation ?: 1; scene.turned = head.rotation == 3
         // back after a while: the window waits in its place; only if the room is not recognised does it come to you
         if (placing.done && head.byCamera && head.frames > 0) { head.lose(); returned = SystemClock.uptimeMillis() } else { placing = Placing(); placeA = 0f; placeY = 0f }
-        head.start(); gl.onResume(); page.resume(); headset.start(); knock.start()
+        head.start(); gl.onResume(); ui.removeCallbacks(beat); beat.run(); page.resume(); headset.start(); knock.start()
         ui.postDelayed({ if (resumed && headset.connected && note.isEmpty()) say("Headset connected. Tap the headset, or press its button") }, 4000)
         cameraTexture?.let { eye.start(it, view < 2) }
         ui.postDelayed({ eye.error?.let { say(it) } }, 6000)
         lastUsed = SystemClock.uptimeMillis()
     }
     override fun onPause() {
-        resumed = false; moving = false; hands.on = false; headset.stop(); knock.stop(); report(); voice.cancel(); movie.play(false); page.pause()
+        resumed = false; moving = false; headset.stop(); knock.stop(); report(); voice.cancel(); movie.play(false); page.pause()
         eye.stop(); head.stop(); gl.onPause()
         super.onPause()
     }
@@ -154,6 +172,7 @@ class ArActivity : Activity() {
         prefs.report = "Taps on the headset: $knocks (strongest %.1f, ${knock.readings} readings)\n".format(knock.finder.peak) +
             "Headset button: ${headset.count}, last: ${headset.heard}, connected: ${if (headset.connected) "yes" else "no"}\n" +
             "Turned: camera %.0f, sensor %.0f degrees, not matched ${head.unmatched}\n".format(head.byPicture, head.bySensor) +
+            "Skin in sight: %.0f%%, light: $light, quality ${renderer.quality}\n".format(eye.skinShare * 100) +
             "Palm: looked ${hands.looks} times, seen ${hands.found}, %.0f ms each\n".format(hands.costMs) +
             "Phone resting: ${head.held} of ${head.frames} pictures, shake %.2f, turn %.1f, ${head.sensorName}\n".format(head.rest.shake, Math.toDegrees(head.rest.turned.toDouble())) +
             "Picture: %.0f per second, camera ${eye.size}, tracking ${if (head.byCamera) "camera" else "sensor"} ${head.frames}, lost ${head.lost}".format(fps) +
@@ -206,20 +225,22 @@ class ArActivity : Activity() {
     private var held = false; private var gripA = 0f; private var gripY = 0f
     @Volatile private var signAt = 0L; @Volatile private var returned = 0L
 
-    /** After Move: while an open palm is up, the window goes where the hand goes; lowered, it stays there. */
+    /** While an open palm is up, the window goes where the hand goes; lowered, it stays there. */
     private fun carry(dt: Float) {
-        if (!moving) { held = false; return }
-        val p = if (placing.done) hands.palm else null
+        val p = if (placing.done && view < 2) hands.palm else null
+        if (p == null) {
+            if (held) { held = false; put() } else if (moving && SystemClock.uptimeMillis() - movingSince > 30_000) put()
+            return
+        }
         lastUsed = SystemClock.uptimeMillis()
-        if (p == null) { held = false; if (carried || lastUsed - movingSince > 30_000) put(); return }
-        if (!held) { held = true; carried = true; gripA = turn(placeA - p.a); gripY = placeY - p.y }
+        if (!held) { held = true; gripA = turn(placeA - p.a); gripY = placeY - p.y }
         val k = 1f - exp(-dt * 12f)
         placeA = turn(placeA + turn(p.a + gripA - placeA) * k)
         placeY += ((p.y + gripY).coerceIn(-0.6f, 0.9f) - placeY) * k
     }
-    private fun put() { moving = false; hands.on = false; ui.post { say("The window stays here") } }
-    /** Move was pressed. Nothing else ever moves the window. */
-    @Volatile private var moving = false; @Volatile private var carried = false; @Volatile private var movingSince = 0L
+    private fun put() { moving = false; ui.post { say("The window stays here") } }
+    /** Move was pressed: the next press puts the window where the user looks. */
+    @Volatile private var moving = false; @Volatile private var movingSince = 0L
     private fun turn(a: Float) = atan2(sin(a), cos(a))
     private fun centre() { placeA = 0f; placeY = 0f; head.recenter() }
 
@@ -288,8 +309,7 @@ class ArActivity : Activity() {
             scene.mark.top = g.top - b.box.top / s.h * th; scene.mark.bottom = g.top - b.box.bottom / s.h * th
         }
         if ((pressed || sign) && moving) {
-            // not carried by the palm: it goes to the place looked at, once
-            if (!carried) { placeA = a; placeY = (y - 0.12f * z).coerceIn(-0.6f, 0.9f) }
+            run { placeA = a; placeY = (y - 0.12f * z).coerceIn(-0.6f, 0.9f) }
             pressed = false; signAt = now; click(); put()
         }
         else if (pressed || sign) {
@@ -324,7 +344,7 @@ class ArActivity : Activity() {
         slowSum += dt; slowN++
         if (slowN < 150) return
         val avg = slowSum / slowN; slowSum = 0f; slowN = 0
-        slowRuns = if (avg > 1f / 42f) slowRuns + 1 else 0
+        slowRuns = if (avg > if (view < 2) 1f / 27f else 1f / 42f) slowRuns + 1 else 0
         if (slowRuns < 2 || renderer.quality == 0) return
         slowRuns = 0; warm = 180; renderer.quality--
         Log.i(TAG, "quality ${renderer.quality} at ${1 / avg} fps")
@@ -364,8 +384,8 @@ class ArActivity : Activity() {
                 "smaller" -> { size = (size - 0.1f).coerceAtLeast(0.7f); prefs.size = size }
                 "bigger" -> { size = (size + 0.1f).coerceAtMost(1.4f); prefs.size = size }
                 "view" -> setView((view + 1) % 3)
-                "move" -> { carried = false; movingSince = SystemClock.uptimeMillis(); hands.on = view < 2; moving = true; say(if (view < 2) "Show your open palm to carry the window, or look at a place and press" else "Look at the new place, then press") }
-                "center" -> { moving = false; hands.on = false; centre() }
+                "move" -> { movingSince = SystemClock.uptimeMillis(); moving = true; say("Look at the new place, then press") }
+                "center" -> { moving = false; centre() }
                 "play" -> { movie.toggle() }
                 "less" -> movie.skip(-10_000)
                 "more" -> movie.skip(10_000)

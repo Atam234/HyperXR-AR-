@@ -20,10 +20,13 @@ import android.util.Range
 import android.util.Size
 import android.view.Surface
 import com.hyperxr.headtracking.GrayImage
+import com.hyperxr.headtracking.SkinMask
 import kotlin.math.abs
 
 /** The back camera: one stream for the screen, and a small one for [Hands], and for [Head] when the camera does the tracking. */
-class Eye(private val context: Context, private val head: Head, private val hands: Hands) {
+class Eye(private val context: Context, private val head: Head, private val hands: Hands, private val light: Boolean) {
+    private val skin = SkinMask()
+    val skinShare get() = if (skin.useless) 0f else skin.share
     /** Half the field of view, as tangents. */
     @Volatile var tanX = 0.61f; private set
     @Volatile var tanY = 0.46f; private set
@@ -60,7 +63,7 @@ class Eye(private val context: Context, private val head: Head, private val hand
         val ch = cm.getCameraCharacteristics(id); chars = ch
         realtime = ch.get(CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE) == CameraMetadata.SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME
         val map = ch.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)!!
-        size = pick(map.getOutputSizes(SurfaceTexture::class.java).toList())
+        size = pick(map.getOutputSizes(SurfaceTexture::class.java).toList(), if (light) 960 else 1280)
         val small = map.getOutputSizes(ImageFormat.YUV_420_888).minByOrNull { abs(it.width - 320) + abs(it.height - 240) }!!
         // a steady 30: a camera that slows down for more light makes the room smear
         fps = ch.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES).orEmpty().filter { it.upper == 30 }.maxByOrNull { it.lower } ?: Range(30, 30)
@@ -81,7 +84,7 @@ class Eye(private val context: Context, private val head: Head, private val hand
         texture.setDefaultBufferSize(size.width, size.height)
         surface = Surface(texture)
         reader = ImageReader.newInstance(small.width, small.height, ImageFormat.YUV_420_888, 3).apply {
-            setOnImageAvailableListener({ r -> runCatching { r.acquireLatestImage()?.use { hands.offer(it, smallTan); if (head.byCamera) track(it, smallTan) } } }, handler)
+            setOnImageAvailableListener({ r -> runCatching { r.acquireLatestImage()?.use { val m = hand(it); hands.near = skin.share > 0.04f && !skin.useless; hands.offer(it, smallTan); if (head.byCamera) track(it, smallTan, m) } } }, handler)
         }
         cm.openCamera(id, object : CameraDevice.StateCallback() {
             override fun onOpened(d: CameraDevice) { if (!wanted) { d.close(); return }; device = d; retries = 0; guarded { configure(d) } }
@@ -126,7 +129,17 @@ class Eye(private val context: Context, private val head: Head, private val hand
 
     fun show(on: Boolean) = handler.post { if (shown != on) { shown = on; if (!on) hasPicture = false; guarded { request() } } }.let { }
 
-    private fun track(img: Image, tan: Float) {
+    private fun hand(img: Image): ByteArray? {
+        val (yp, up, vp) = img.planes; val yb = yp.buffer; val ub = up.buffer; val vb = vp.buffer
+        val cl = minOf(ub.limit(), vb.limit()) - 1; val yl = yb.limit() - 1; val w = img.width; val h = img.height; val turned = head.rotation == Surface.ROTATION_270
+        return skin.look(img.timestamp) { fx, fy ->
+            val x = ((if (turned) 1f - fx else fx) * w).toInt().coerceIn(0, w - 1); val y = ((if (turned) 1f - fy else fy) * h).toInt().coerceIn(0, h - 1)
+            val c = minOf((y shr 1) * up.rowStride + (x shr 1) * up.pixelStride, cl)
+            SkinMask.skin(yb.get(minOf(y * yp.rowStride + x * yp.pixelStride, yl)).toInt() and 255, ub.get(c).toInt() and 255, vb.get(c).toInt() and 255)
+        }
+    }
+
+    private fun track(img: Image, tan: Float, mask: ByteArray?) {
         val step = maxOf(1, img.width / 160); val w = img.width / step; val h = img.height / step
         val g = GrayImage(w, h); val p = img.planes[0]; val b = p.buffer
         val turned = head.rotation == Surface.ROTATION_270
@@ -135,7 +148,7 @@ class Eye(private val context: Context, private val head: Head, private val hand
             for (x in 0 until w) g.px[dst + if (turned) w - 1 - x else x] = b.get(row + x * step * p.pixelStride)
         }
         val f = w / (2 * tan)
-        head.picture(g, f, f, img.timestamp)
+        head.picture(g, f, f, img.timestamp, mask)
     }
 
     /** The time a picture was taken, in the clock of the sensors. */
@@ -159,11 +172,11 @@ class Eye(private val context: Context, private val head: Head, private val hand
 
     companion object {
         private const val TAG = "ClearCamera"
-        /** 4:3 sees the most room; about 1280 wide is all a 720p phone can show per eye, larger only costs time. */
-        fun pick(sizes: List<Size>): Size {
+        /** 4:3 sees the most room; about 1280 wide is all a phone can show per eye, larger only costs time; [want] is less where the screen shows less. */
+        fun pick(sizes: List<Size>, want: Int = 1280): Size {
             val fit = sizes.filter { it.width in 960..1600 }
-            return fit.filter { it.width * 3 == it.height * 4 }.minByOrNull { abs(it.width - 1280) }
-                ?: fit.minByOrNull { abs(it.width - 1280) + abs(it.height - 960) } ?: sizes.minByOrNull { abs(it.width - 1280) } ?: Size(1280, 720)
+            return fit.filter { it.width * 3 == it.height * 4 }.minByOrNull { abs(it.width - want) }
+                ?: fit.minByOrNull { abs(it.width - want) + abs(it.height - want * 3 / 4) } ?: sizes.minByOrNull { abs(it.width - want) } ?: Size(1280, 720)
         }
     }
 }

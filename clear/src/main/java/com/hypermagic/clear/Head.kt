@@ -49,7 +49,7 @@ class Head(context: Context, forceCamera: Boolean = false) : SensorEventListener
     private var haveSensor = false
 
     @Volatile private var visual: VisualGyro? = null
-    private class Shot(val img: GrayImage, val stamp: Long)
+    private class Shot(val img: GrayImage, val stamp: Long, val mask: ByteArray?)
     private val pending = AtomicReference<Shot?>(null)
     private val trail = PoseTrail()
     /** For the report: degrees turned so far, by the camera and by the sensors, and pictures drawn without their own rotation. */
@@ -108,14 +108,14 @@ class Head(context: Context, forceCamera: Boolean = false) : SensorEventListener
 
     // ------------------------------------------------------------------ camera
     /** A small grey picture, the right way up; [fx], [fy] in its pixels. Camera thread. */
-    fun picture(img: GrayImage, fx: Float, fy: Float, stamp: Long) {
+    fun picture(img: GrayImage, fx: Float, fy: Float, stamp: Long, mask: ByteArray? = null) {
         if (visual == null) visual = VisualGyro(fx, fy, img.w / 2f, img.h / 2f, robust = true).also { v ->
             // starts where the sensors are, so nothing jumps when the camera takes over
             val now = Quat()
             if (synchronized(lock) { if (haveSensor) now.set(quats[(n - 1) and 255]); haveSensor }) v.reset(worldFix.mul(now, Quat()).mul(fix, Quat()).normalize())
             else if (haveUp) v.reset(Quat.fromTo(headUp().normalize(), Vec3(0f, 1f, 0f)))
         }
-        if (pending.getAndSet(Shot(img, stamp)) == null) handler.post { follow() }
+        if (pending.getAndSet(Shot(img, stamp, mask)) == null) handler.post { follow() }
     }
     @Volatile var frames = 0; private set
     @Volatile var lost = 0; private set
@@ -132,13 +132,13 @@ class Head(context: Context, forceCamera: Boolean = false) : SensorEventListener
     private fun follow() {
         val shot = pending.getAndSet(null) ?: return; val img = shot.img
         val v = visual ?: return
-        val before = v.orientation.copy()
+        val before = v.orientation.copy(); v.mask = shot.mask
         val ok = v.process(img, SystemClock.elapsedRealtimeNanos())
         val now = Quat(); val have = synchronized(lock) { if (haveSensor) now.set(quats[(n - 1) and 255]); haveSensor }
         if (have) {
             val h = worldFix.mul(now, Quat()).mul(fix, Quat()).normalize()
             // a jump is a disturbed compass, not a head
-            if (!ok && v.ignore == null && haveLast && lastSensor.angleTo(h) < 0.4f) v.orientation.set(before.mul(lastSensor.conjugate(Quat()).mul(h, Quat()), Quat())).normalize()
+            if (!ok && haveLast && lastSensor.angleTo(h) < 0.4f) v.orientation.set(before.mul(lastSensor.conjugate(Quat()).mul(h, Quat()), Quat())).normalize()
             if (haveLast) bySensor += Math.toDegrees(lastSensor.angleTo(h).toDouble()).toFloat()
             lastSensor.set(h); haveLast = true
         }

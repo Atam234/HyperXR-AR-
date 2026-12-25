@@ -102,23 +102,23 @@ class VisualGyro(
         val p = prev
         var ok = false
         tracked.clear()
-        if (p != null && prevCount >= MIN_MATCHES) {
+        if (p != null && prevCount >= need) {
             val m = Quat()
             // a good motion guess needs only a small search; on failure the full radius is tried
             var n = if (tracking && inliers >= 20) estimate(p, prevFeatures, prevCount, pyr, lastM, m, R1_SMALL, tracked) else 0
-            if (n < MIN_MATCHES) { tracked.clear(); n = estimate(p, prevFeatures, prevCount, pyr, lastM, m, R1, tracked) }
+            if (n < need) { tracked.clear(); n = estimate(p, prevFeatures, prevCount, pyr, lastM, m, R1, tracked) }
             var whole = false
-            if (robust && n < MIN_MATCHES && ignore == null) {
+            if (robust && n < need && !covered) {
                 // too fast or too blurred for the small patches: where did the whole picture go?
                 val c = pyr.coarse.shiftFrom(p.coarse)
                 if (c.score > COARSE_OK && c.score > c.still + 0.1f) {
                     val g = Quat.fromTo(bearing(cx, cy, Vec3()), bearing(cx + c.dx * 4, cy + c.dy * 4, Vec3()))
                     tracked.clear(); n = estimate(p, prevFeatures, prevCount, pyr, g, m, R1, tracked)
-                    if (n < MIN_MATCHES) { tracked.clear(); m.set(g); whole = true }
+                    if (n < need) { tracked.clear(); m.set(g); whole = true }
                 }
             }
             inliers = n
-            if (n >= MIN_MATCHES || whole) {
+            if (n >= need || whole) {
                 ok = true
                 // b2 = M b1 for fixed points  =>  the camera turned by M⁻¹ (body frame)
                 val dCam = m.conjugate(Quat())
@@ -144,12 +144,14 @@ class VisualGyro(
         prevCount = prevFeatures.size / 2
         prev = pyr
         prevTimeNs = timeNs
-        if (lostFrames == 0) maybeAddKeyframe(pyr)
+        if (lostFrames == 0 && !covered) maybeAddKeyframe(pyr)
         lastProcessUs = (System.nanoTime() - t0) / 1000
         return ok
     }
 
     private var lastMatched = 0
+    /** Beside a hand only a few points may be left: they do when they agree. */
+    private val need get() = if (covered) COVERED_MATCHES else MIN_MATCHES
     /** In the last picture nearly every point moved the same way, in all four quarters: the head turned, not a hand. */
     @Volatile var together = false; private set
     private fun everywhere(w: Int, h: Int): Boolean {
@@ -240,7 +242,7 @@ class VisualGyro(
                 }
                 y += 2
             }
-            if (best > MIN_CORNER && bx >= 0) { out += bx.toFloat(); out += by.toFloat() }
+            if (best > (if (covered) MIN_CORNER * 0.5f else MIN_CORNER) && bx >= 0) { out += bx.toFloat(); out += by.toFloat() }
         }
         return out.toFloatArray()
     }
@@ -382,16 +384,16 @@ class VisualGyro(
             if (!track(from, x, y, to, g[0], g[1], radius, m)) continue
             a += b1; b += bearing(m[0], m[1], Vec3()); px += m[0]; px += m[1]
         }
-        if (a.size < MIN_MATCHES) return 0
+        if (a.size < need) return 0
         var n = ransac(a, b, out)
-        if (robust && n >= MIN_MATCHES && 2f * acos(abs(out.w).coerceAtMost(1f)) > INLIER_RAD * STILL_FROM) {
+        if (robust && n >= need && 2f * acos(abs(out.w).coerceAtMost(1f)) > INLIER_RAD * STILL_FROM) {
             // a near hand can hold most of the points; if enough others stood still, it is the hand that moves
             val cosS = kotlin.math.cos(INLIER_RAD * STILL_WITHIN)
             val still = a.indices.count { a[it].dot(b[it]) > cosS }
-            if (still >= maxOf(5, n / 4)) { out.identity(); n = maxOf(still, MIN_MATCHES) }
+            if (still >= maxOf(5, n / 4)) { out.identity(); n = maxOf(still, need) }
         }
         lastMatched = a.size
-        if (inlierPx != null && n >= MIN_MATCHES) {
+        if (inlierPx != null && n >= need) {
             val cosT = kotlin.math.cos(INLIER_RAD)
             for (k in a.indices) if (out.rotate(a[k]).dot(b[k]) > cosT) { inlierPx += px[k * 2]; inlierPx += px[k * 2 + 1] }
         }
@@ -420,7 +422,7 @@ class VisualGyro(
             // nearly everything agrees already (a pure rotation, few outliers): no need to keep drawing
             if (iter >= 8 && bestInl >= n * 0.9f) break
         }
-        if (bestInl < MIN_MATCHES) return bestInl
+        if (bestInl < need) return bestInl
         val ia = ArrayList<Vec3>(bestInl); val ib = ArrayList<Vec3>(bestInl)
         for (k in 0 until n) if (best.rotate(a[k], rv).dot(b[k]) > cosT) { ia += a[k]; ib += b[k] }
         horn(ia, ib, out)
@@ -497,8 +499,14 @@ class VisualGyro(
 
     /** Part of the picture that moves by itself (a hand): left, top, right, bottom from 0 to 1. Nothing is followed there. */
     @Volatile var ignore: FloatArray? = null
+    /** Places to leave out, see [SkinMask]; set before [process]. */
+    @Volatile var mask: ByteArray? = null
+        set(v) { field = v; share = if (v == null) 0f else v.count { it > 0 }.toFloat() / v.size }
+    private var share = 0f
+    /** A hand hides part of the picture: what the whole picture does says nothing then. */
+    val covered: Boolean get() = ignore != null || share > 0.08f
     private fun ignored(b: FloatArray?, x: Float, y: Float, img: GrayImage): Boolean =
-        b != null && x > b[0] * img.w && x < b[2] * img.w && y > b[1] * img.h && y < b[3] * img.h
+        mask.let { m -> m != null && m[minOf((y * SkinMask.H / img.h).toInt(), SkinMask.H - 1) * SkinMask.W + minOf((x * SkinMask.W / img.w).toInt(), SkinMask.W - 1)] > 0 } || b != null && x > b[0] * img.w && x < b[2] * img.w && y > b[1] * img.h && y < b[3] * img.h
 
     // ------------------------------------------------------------------ finding the way back
     private var lostFrames = 0
@@ -566,6 +574,7 @@ class VisualGyro(
     }
 
     companion object {
+        const val COVERED_MATCHES = 6
         const val STILL_FROM = 0.5f
         const val STILL_WITHIN = 0.25f
         const val COARSE_OK = 0.7f
