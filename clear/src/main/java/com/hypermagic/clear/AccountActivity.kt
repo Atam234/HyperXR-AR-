@@ -48,6 +48,7 @@ class AccountActivity : Activity() {
             override fun onPageStarted(view: WebView, url: String, icon: Bitmap?) { problem = ""; tell() }
             override fun onPageFinished(view: WebView, url: String) { CookieManager.getInstance().flush(); tell() }
             override fun onReceivedError(view: WebView, r: WebResourceRequest, e: WebResourceError) { if (r.isForMainFrame) { problem = "The page did not open. Check the internet."; tell() } }
+            override fun onReceivedSslError(view: WebView, h: android.webkit.SslErrorHandler, e: android.net.http.SslError) { h.cancel(); problem = "The connection is not safe. Check the internet and the date of this phone."; tell() }
             override fun onRenderProcessGone(view: WebView, d: android.webkit.RenderProcessGoneDetail): Boolean { col.removeView(view); view.destroy(); web = null; finish(); return true }
         }
         tell(); v.loadUrl(SIGN_IN)

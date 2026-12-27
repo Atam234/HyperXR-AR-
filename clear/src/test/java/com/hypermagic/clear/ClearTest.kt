@@ -115,6 +115,27 @@ class ClearTest {
         assertTrue(AccountActivity.signed("PREF=a; SAPISID=b/c")); assertTrue(AccountActivity.signed("LOGIN_INFO=x"))
     }
 
+    @Test fun eachPictureIsDrawnWithItsOwnRotation() {
+        // rotation measured [d] ms after the picture came; one picture is much slower
+        fun own(d: (Int) -> Long): Int {
+            val m = Meet(); var good = 0
+            val todo = (0..99).flatMap { i -> listOf(Triple(i * 33L, 0, i), Triple(i * 33L + d(i), 1, i)) }.sortedBy { it.first }.toMutableList()
+            var pic = -1; var rot = -1
+            while (todo.isNotEmpty()) {
+                val (t, what, i) = todo.removeAt(0)
+                val draw = when (what) {
+                    0 -> { pic = i; m.picture(t).also { if (!it) { todo += Triple(t + Meet.LONGEST, 2, m.ticket); todo.sortBy { e -> e.first } } } }
+                    1 -> { rot = i; m.rotation(t) }
+                    else -> m.late(i)
+                }
+                if (draw && rot >= pic) good++
+            }
+            return good
+        }
+        assertEquals(100, own { 9 }); assertEquals("the rotation comes first", 100, own { -2 })
+        val g = own { if (it == 20) 31 else 9 }; assertTrue("after one slow picture: $g", g >= 98)
+    }
+
     @Test fun picturesAreShownInEvenSteps() {
         val r = java.util.Random(5); val p = Pacer(); var wait = 0L
         for (i in 1..900) {

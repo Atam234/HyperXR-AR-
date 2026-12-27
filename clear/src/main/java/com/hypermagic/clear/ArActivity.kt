@@ -102,13 +102,13 @@ class ArActivity : Activity() {
             if (light) renderer.quality = 1
             // one picture of the room, one drawing: even steps, and no work for the same picture twice
             // drawn once its own rotation is measured, not guessed; if that takes too long, without
-            val both = java.util.concurrent.atomic.AtomicInteger()
-            fun part(p: Int) { if (both.accumulateAndGet(p) { a, b -> a or b } == 3) { both.set(0); requestRender() } }
+            val meet = Meet()
             renderer.onCamera = {
-                cameraAt = SystemClock.uptimeMillis()
-                if (!head.byCamera) requestRender() else { part(1); ui.postDelayed({ if (both.compareAndSet(1, 0)) requestRender() }, 28) }
+                val now = SystemClock.uptimeMillis(); cameraAt = now
+                if (!head.byCamera || meet.picture(now)) requestRender()
+                else { val t = meet.ticket; ui.postDelayed({ if (meet.late(t)) requestRender() }, Meet.LONGEST) }
             }
-            head.followed = { part(2) }
+            head.followed = { if (meet.rotation(SystemClock.uptimeMillis())) requestRender() }
         }
         setContentView(gl)
         gl.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ -> optics(v.width) }

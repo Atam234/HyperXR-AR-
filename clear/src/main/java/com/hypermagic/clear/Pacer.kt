@@ -34,3 +34,22 @@ class Pacer {
     }
     private companion object { const val OFF = 8_000_000L }
 }
+
+/**
+ * Tells when to draw: once a camera picture is there and its own rotation is measured. The two come from
+ * different threads in either order. A rotation that comes too late belongs to a picture already drawn
+ * and must not count for the next one. Times in ms.
+ */
+class Meet {
+    private var waiting = false; private var turn = 0; private var measured = -1000L
+
+    /** A picture came: true = draw now, false = wait for [rotation], or call [late] with [ticket] after [LONGEST]. */
+    @Synchronized fun picture(now: Long): Boolean { turn++; waiting = now - measured > SAME; measured = -1000L; return !waiting }
+    @get:Synchronized val ticket get() = turn
+    /** A rotation was measured: true = draw now. */
+    @Synchronized fun rotation(now: Long): Boolean { val w = waiting; waiting = false; measured = if (w) -1000L else now; return w }
+    /** True = the rotation of that picture never came; draw without it. */
+    @Synchronized fun late(t: Int): Boolean { val w = waiting && t == turn; if (w) waiting = false; return w }
+
+    companion object { const val LONGEST = 28L; const val SAME = 4L }
+}
