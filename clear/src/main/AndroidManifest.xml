@@ -56,6 +56,12 @@
             android:screenOrientation="landscape"
             android:theme="@style/Theme.Clear.Ar" />
 
+        <activity
+            android:name=".AccountActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
         <!-- Holding a tap on Bluetooth earphones asks for a voice helper: this may be chosen for it. -->
         <activity
             android:name=".VoiceActivity"

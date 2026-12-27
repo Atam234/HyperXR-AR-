@@ -39,6 +39,7 @@ safety form and a review by Google, which can say no.
 HyperMagic Clear has no account, no ads and no tracking, and its makers receive nothing.
 
 - **Camera:** shows your room and follows your head, and your open palm when you carry a window, on the phone itself. Pictures are used at once and never saved or sent.
+- **Google account:** optional. Sign-in happens on Google's own page (`AccountActivity.kt`); the app does not read the password. Cookies stay on the phone.
 - **Microphone:** used only after you press Voice, Type mic or Search mic. The phone's own speech service (usually Google's)
   turns speech into text and may send the sound to its servers under its own privacy policy.
 - **Websites:** open in Android System WebView and follow their own privacy policies. Cookies stay on

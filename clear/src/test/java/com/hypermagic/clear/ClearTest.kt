@@ -110,6 +110,11 @@ class ClearTest {
         assertEquals("both sides hold alike", Tap.MIC, TapReader.learn("A", "B", "VOICE", "TAP", "VOICE")["VOICE"])
     }
 
+    @Test fun aSignedInAccountIsToldByItsCookies() {
+        for (c in listOf(null, "", "PREF=a; VISITOR_INFO1_LIVE=SAPISID", "XSAPISID=1")) assertFalse(AccountActivity.signed(c))
+        assertTrue(AccountActivity.signed("PREF=a; SAPISID=b/c")); assertTrue(AccountActivity.signed("LOGIN_INFO=x"))
+    }
+
     @Test fun picturesAreShownInEvenSteps() {
         val r = java.util.Random(5); val p = Pacer(); var wait = 0L
         for (i in 1..900) {

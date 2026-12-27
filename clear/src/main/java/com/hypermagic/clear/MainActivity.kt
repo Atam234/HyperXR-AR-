@@ -41,6 +41,8 @@ class MainActivity : Activity() {
         teachButton?.text = if (step >= 0) "Nothing happens? Skip this one" else "Set up left and right earphone"
     }
     private var teachButton: Button? = null
+    private var account: Button? = null
+    private fun showAccount() { account?.text = if (AccountActivity.signedIn()) "✓ Google account connected" else "Sign in to Google and YouTube" }
     private var step = -1; private var done = ""
     private val shown = arrayOfNulls<String>(STEPS.size)
     /** The earphones do not say which side was tapped: the user taps each once, and the signals are remembered. */
@@ -69,7 +71,7 @@ class MainActivity : Activity() {
             line("Right hold: move the window", shown[4], Tap.MOVE, if (shown[2] != null) "Any hold moves the window you look at, and types by voice while the keyboard is open" else "Use the Move button")
     }
     override fun onResume() {
-        super.onResume(); headset.start(); tell()
+        super.onResume(); headset.start(); tell(); showAccount()
         // what happened in the AR view the last time
         report?.text = if (prefs.report.isEmpty()) "" else "Last time in AR\n" + prefs.report
     }
@@ -99,6 +101,11 @@ class MainActivity : Activity() {
         button("Start AR", true, 24) { launch(Intent(this, ArActivity::class.java)) }
         button("Play a video from this phone", false) {
             startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("video/*").addCategory(Intent.CATEGORY_OPENABLE), PICK)
+        }
+        account = button("", false) {
+            if (!AccountActivity.signedIn()) startActivity(Intent(this, AccountActivity::class.java))
+            else AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert).setTitle("Sign out?").setMessage("This signs you out of Google and of every other website in this app.")
+                .setPositiveButton("Sign out") { _, _ -> AccountActivity.signOut { runOnUiThread { showAccount() } } }.setNegativeButton("Cancel", null).show()
         }
         heard = text("", 17f, ACCENT, 18)
         teachButton = button("", false, 10) { teach() }
@@ -175,6 +182,7 @@ class MainActivity : Activity() {
         const val PRIVACY = "HyperMagic Clear has no account, no ads and no tracking, and its makers receive nothing.\n\n" +
             "Camera: shows your room and follows your head, and your open palm when you carry a window, on the phone itself. Pictures are used at once and never saved or sent.\n\n" +
             "Microphone: only after you press Voice, Type mic or Search mic, or hold your earphone for it. Your phone's speech service (usually Google) turns speech into text.\n\n" +
+            "Google account: you sign in on Google's own page. The app does not read or keep your password; the sign-in stays in this app's cookies on this phone.\n\n" +
             "Websites: they open in Android's web view and follow their own privacy rules. Cookies stay on this phone; clear the app's data to delete them.\n\n" +
             "Videos: only the ones you pick."
     }
