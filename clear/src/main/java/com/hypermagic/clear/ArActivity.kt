@@ -69,6 +69,7 @@ class ArActivity : Activity() {
     @Volatile private var typing = false
     @Volatile private var theater = false
     @Volatile private var size = 1f
+    private val zoom = Zoom()
     @Volatile private var view = 0
     @Volatile private var aspect = 4f / 3f
     @Volatile private var pressed = false
@@ -330,6 +331,12 @@ class ArActivity : Activity() {
             placeA = turn(placeA + turn(a + gripA - placeA) * k)
             placeY += ((y + gripY).coerceIn(-0.6f, 0.9f) - placeY) * k
         }
+        val going = held || moving
+        // the part of the picture that fills the window
+        val inside = !going && m != Mode.HOME && item == null && scene.area.contains(a, y)
+        zoom.look(if (inside) scene.area.u(a) else null, if (inside) scene.area.v(y) else null, dt)
+        val pw = if (m == Mode.PAGE) page.w / Page.FULL_W.toFloat() else 1f; val ph = if (m == Mode.PAGE) page.h / Page.FULL_H.toFloat() else 1f
+        scene.part[0] = zoom.pageU(0f) * pw; scene.part[1] = zoom.pageV(0f) * ph; scene.part[2] = pw / zoom.times; scene.part[3] = ph / zoom.times
         // the button, or the point, that a tap presses
         val hand = hands.seen
         val inMovie = m == Mode.MOVIE && item == null && scene.area.contains(a, y)
@@ -337,7 +344,6 @@ class ArActivity : Activity() {
         aim.update(button?.id ?: if (onWindow) PAGE else if (inMovie) "play" else null, a, y, if (onWindow) 0.03f * z else 0f, hand, dt * 1000)
         val sign = signed; signed = false
         val shown = if (hand || now - signAt < 350) aim.key ?: button?.id else button?.id
-        val going = held || moving
         scene.markOn = going
         if (going) scene.area.let { scene.mark.yaw = it.yaw; scene.mark.width = it.width; scene.mark.top = it.top; scene.mark.bottom = it.bottom }
         else if (shown != null) for (i in scene.items) if (i.on) i.sheet.buttons.firstOrNull { it.id == shown }?.let { b ->
@@ -389,7 +395,7 @@ class ArActivity : Activity() {
     }
 
     private fun tapPage(a: Float, y: Float) {
-        val u = scene.area.u(a); val v = scene.area.v(y)
+        val u = zoom.pageU(scene.area.u(a)); val v = zoom.pageV(scene.area.v(y))
         lastUsed = SystemClock.uptimeMillis()
         ui.post { page.tap(u, v); ui.postDelayed({ checkField() }, 700) }
     }
@@ -421,6 +427,7 @@ class ArActivity : Activity() {
                 "enter" -> { page.key(KeyEvent.KEYCODE_ENTER); typing = false }
                 "smaller" -> { size = (size - 0.1f).coerceAtLeast(0.7f); prefs.size = size }
                 "bigger" -> { size = (size + 0.1f).coerceAtMost(1.4f); prefs.size = size }
+                "zoom" -> { zoom.next(); bar() }
                 "view" -> setView((view + 1) % 3)
                 "move" -> grab()
                 "center" -> { moving = false; centre() }
@@ -445,10 +452,10 @@ class ArActivity : Activity() {
     }
 
     private fun setView(v: Int) { view = v; eye.show(v < 2); bar() }
-    private fun goHome() { run++; movie.close(); page.pause(); typing = false; mode = Mode.HOME; theater = false; drawHome(); bar() }
+    private fun goHome() { run++; movie.close(); page.pause(); typing = false; mode = Mode.HOME; theater = false; zoom.set(1f); drawHome(); bar() }
 
-    private fun openPage(url: String) { movie.close(); page.resume(); mode = Mode.PAGE; typing = false; page.open(url); bar() }
-    private fun playVideo(u: Uri) { page.pause(); typing = false; aspect = 16f / 9f; mode = Mode.MOVIE; movie.open(u); bar() }
+    private fun openPage(url: String) { movie.close(); page.resume(); mode = Mode.PAGE; typing = false; zoom.set(1f); page.open(url); bar() }
+    private fun playVideo(u: Uri) { page.pause(); typing = false; aspect = 16f / 9f; mode = Mode.MOVIE; zoom.set(1f); movie.open(u); bar() }
 
     /** A text field took the focus: the keyboard comes by itself. */
     private fun checkField() { if (mode == Mode.PAGE) page.find(JSONObject().put("op", "field")) { if (it?.optBoolean("focused") == true) { typing = true; drawKeys() } } }
@@ -470,8 +477,8 @@ class ArActivity : Activity() {
         val v = "view" to listOf("Camera on", "Camera dim", "Camera off")[view]
         val cells = when (mode) {
             Mode.HOME -> listOf("voice" to "Voice", "mic" to "Search mic", v, "move" to "Move", "center" to "Center", "smaller" to "Smaller", "bigger" to "Bigger")
-            Mode.PAGE -> listOf("home" to "Home", "back" to "Back", "up" to "Up", "down" to "Down", "mic" to "Type mic", "keys" to "Keyboard", "voice" to "Voice", v, "move" to "Move", "center" to "Center", "smaller" to "Smaller", "bigger" to "Bigger", "loud" to "Louder")
-            Mode.MOVIE -> listOf("home" to "Home", "less" to "− 10 s", "play" to if (movie.playing) "Pause" else "Play", "more" to "+ 10 s", "voice" to "Voice", v, "move" to "Move", "center" to "Center", "smaller" to "Smaller", "bigger" to "Bigger", "loud" to "Louder")
+            Mode.PAGE -> listOf("home" to "Home", "back" to "Back", "up" to "Up", "down" to "Down", "mic" to "Type mic", "keys" to "Keyboard", "voice" to "Voice", v, "move" to "Move", "center" to "Center", "smaller" to "Smaller", "bigger" to "Bigger", "zoom" to zoom.label, "loud" to "Louder")
+            Mode.MOVIE -> listOf("home" to "Home", "less" to "− 10 s", "play" to if (movie.playing) "Pause" else "Play", "more" to "+ 10 s", "voice" to "Voice", v, "move" to "Move", "center" to "Center", "smaller" to "Smaller", "bigger" to "Bigger", "zoom" to zoom.label, "loud" to "Louder")
         }
         dock.sheet.draw(Sheet.grid(cells, 4, 24f, 60f, 1000f, 324f), note = note, strong = lit())
     }
@@ -561,6 +568,7 @@ class ArActivity : Activity() {
     private fun snapshot() = RuntimeSnapshot(apps = TILES.map { VoiceCommands.Named(it.id, it.name) })
 
     fun command(text: String) {
+        if (mode != Mode.HOME && zoom.said(text)) return say(zoom.label)
         say("“$text”")
         val steps = PageCommands.parse(text, snapshot(), if (mode == Mode.PAGE) page.url else "")
         if (steps == null) say("Try: “Open YouTube”, “Search for SpongeBob”, “Click the first video”") else steps(steps, 0, ++run, false)

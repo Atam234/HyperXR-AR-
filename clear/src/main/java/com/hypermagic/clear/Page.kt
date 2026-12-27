@@ -9,6 +9,7 @@ import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.os.Bundle
 import android.os.SystemClock
+import android.view.Gravity
 import android.view.InputDevice
 import android.view.KeyCharacterMap
 import android.view.KeyEvent
@@ -28,6 +29,9 @@ import org.json.JSONObject
  * The web window: Android's own WebView (kept up to date by Google) on a private display whose
  * picture is our texture. Its size matches what the eye can see on a 720p phone, with everything
  * drawn at twice the size, so text is large and sharp. UI thread only.
+ *
+ * The display never changes its size: up to Android 11 a Presentation closes itself when that happens,
+ * and every page is black from then on. Pages use its upper left part, full screen videos all of it.
  */
 class Page(private val a: Activity, private val say: (String) -> Unit, private val theater: (Boolean) -> Unit) {
     private var texture: SurfaceTexture? = null
@@ -45,7 +49,7 @@ class Page(private val a: Activity, private val say: (String) -> Unit, private v
     val loading: Boolean get() = (web?.progress ?: 100) < 100
 
     fun attach(t: SurfaceTexture) {
-        texture = t; t.setDefaultBufferSize(w, h)
+        texture = t; t.setDefaultBufferSize(FULL_W, FULL_H)
         surface?.release(); surface = Surface(t)
         display?.surface = surface
         pendingUrl?.let { pendingUrl = null; open(it) }
@@ -56,7 +60,7 @@ class Page(private val a: Activity, private val say: (String) -> Unit, private v
     private fun make(): WebView? {
         web?.let { return it }
         val s = surface ?: return null
-        val vd = a.getSystemService(DisplayManager::class.java).createVirtualDisplay("clear-page", w, h, DPI, s,
+        val vd = a.getSystemService(DisplayManager::class.java).createVirtualDisplay("clear-page", FULL_W, FULL_H, DPI, s,
             DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY or DisplayManager.VIRTUAL_DISPLAY_FLAG_PRESENTATION) ?: return null
         display = vd
         return try {
@@ -64,8 +68,9 @@ class Page(private val a: Activity, private val say: (String) -> Unit, private v
             val p = object : Presentation(a, vd.display) {
                 override fun onCreate(b: Bundle?) { super.onCreate(b); setContentView(frame) }
             }
+            p.setOnDismissListener { if (show === p) reopen("The page closed and was opened again") }
             p.show()
-            val v = WebView(p.context); frame.addView(v)
+            val v = WebView(p.context); frame.addView(v, FrameLayout.LayoutParams(W, H, Gravity.TOP or Gravity.LEFT))
             v.settings.apply {
                 javaScriptEnabled = true; domStorageEnabled = true; mediaPlaybackRequiresUserGesture = false
                 useWideViewPort = true; loadWithOverviewMode = true
@@ -77,15 +82,15 @@ class Page(private val a: Activity, private val say: (String) -> Unit, private v
                 override fun onPageStarted(view: WebView, url: String, icon: android.graphics.Bitmap?) { leaveMovie() }
                 override fun onReceivedError(view: WebView, r: WebResourceRequest, e: WebResourceError) { if (r.isForMainFrame) say("The page did not open. Check the internet.") }
                 override fun onRenderProcessGone(view: WebView, d: android.webkit.RenderProcessGoneDetail): Boolean {
-                    val back = url; close(); say("The page used too much memory and was opened again")
-                    if (back.isNotEmpty()) open(back)
+                    reopen("The page used too much memory and was opened again")
                     return true
                 }
             }
             v.webChromeClient = object : WebChromeClient() {
                 override fun onPermissionRequest(r: PermissionRequest) = r.deny()
                 override fun onShowCustomView(view: View, end: CustomViewCallback) {
-                    movie = view; movieEnd = end; frame.addView(view); v.visibility = View.INVISIBLE; resize(1280, 720); theater(true)
+                    movie = view; movieEnd = end; frame.addView(view, FrameLayout.LayoutParams(FULL_W, FULL_H, Gravity.TOP or Gravity.LEFT))
+                    v.visibility = View.INVISIBLE; w = FULL_W; h = FULL_H; theater(true)
                 }
                 override fun onHideCustomView() = leaveMovie()
             }
@@ -101,12 +106,9 @@ class Page(private val a: Activity, private val say: (String) -> Unit, private v
         val m = movie ?: return
         movie = null; root?.removeView(m); web?.visibility = View.VISIBLE
         movieEnd?.onCustomViewHidden(); movieEnd = null
-        resize(W, H); theater(false)
+        w = W; h = H; theater(false)
     }
-    private fun resize(nw: Int, nh: Int) {
-        if (nw == w && nh == h) return
-        w = nw; h = nh; texture?.setDefaultBufferSize(w, h); display?.resize(w, h, DPI)
-    }
+    private fun reopen(why: String) { val back = url; close(); say(why); if (back.isNotEmpty()) open(back) }
 
     fun open(u: String) { val v = make(); if (v == null) pendingUrl = u else { leaveMovie(); v.loadUrl(u) } }
     /** False when there is nothing to go back to. */
@@ -189,11 +191,11 @@ class Page(private val a: Activity, private val say: (String) -> Unit, private v
     fun close() {
         leaveMovie()
         web?.let { root?.removeView(it); it.destroy() }; web = null
-        runCatching { show?.dismiss() }; show = null; root = null
+        val p = show; show = null; root = null; runCatching { p?.dismiss() }
         display?.release(); display = null
     }
 
     private val ACTIVE = "var e=document.activeElement;while(e&&e.shadowRoot&&e.shadowRoot.activeElement)e=e.shadowRoot.activeElement;"
 
-    companion object { const val W = 896; const val H = 672; const val DPI = 320 }
+    companion object { const val W = 896; const val H = 672; const val DPI = 320; const val FULL_W = 1280; const val FULL_H = 720 }
 }

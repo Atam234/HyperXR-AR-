@@ -23,6 +23,8 @@ class Scene {
     /** 0 none, 1 page, 2 movie. */
     var window = 0
     val area = Area()
+    /** The part of the page's or video's picture that fills the window: left, top, width, height, from 0 to 1. */
+    val part = floatArrayOf(0f, 0f, 1f, 1f)
     /** Pages and videos turn see-through while a hand is up, so you see it. */
     var solid = 1f
     class Item(val sheet: Sheet, val area: Area = Area()) { var alpha = 1f; var on = false }
@@ -114,7 +116,9 @@ class Renderer(private val scene: Scene, private val before: (Renderer) -> Unit,
         if (s != null && s.has) {
             use(video, eye, q, scene.eyeShift); area(scene.area)
             f("uLight", 1f); f("uAlpha", scene.solid); f("uSoft", 0f); f("uSharp", if (quality == 2) 0.35f else 0f); f("uFine", if (quality >= 1) 1f else 0f); f("uRound", 0.02f / scene.zoom)
-            Matrix.multiplyMM(mat, 0, s.m, 0, FLIP, 0); glUniformMatrix4fv(at("uTex"), 1, false, mat, 0)
+            Matrix.multiplyMM(tmp, 0, s.m, 0, FLIP, 0)
+            scene.part.let { Matrix.translateM(tmp, 0, it[0], it[1], 0f); Matrix.scaleM(tmp, 0, it[2], it[3], 1f) }
+            System.arraycopy(tmp, 0, mat, 0, 16); glUniformMatrix4fv(at("uTex"), 1, false, mat, 0)
             draw(OES, s.tex)
         }
         for (i in scene.items) if (i.on && i.alpha > 0.02f) {

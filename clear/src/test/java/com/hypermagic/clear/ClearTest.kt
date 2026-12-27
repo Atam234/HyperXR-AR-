@@ -201,4 +201,24 @@ class ClearTest {
         repeat(3) { l.update(false, 100f) }; assertTrue("a missed look", l.holding); repeat(6) { l.update(false, 100f) }; assertFalse(l.holding)
         repeat(40) { l.update(true, 100f, it * 0.15f, 0f) }; assertFalse("a waving hand", l.holding)
     }
+
+    @Test fun zoomGoesUpInStepsAndStaysInsideThePage() {
+        val z = Zoom(); val seen = ArrayList<Float>()
+        repeat(6) { z.next(); seen += z.times }
+        assertEquals(listOf(1.5f, 2f, 3f, 4f, 5f, 1f), seen)
+        z.look(null, null, 0.03f); assertEquals(0.2f, z.pageU(0.2f), 1e-4f)
+        z.set(4f); repeat(400) { z.look(0.98f, 0.02f, 0.03f) }
+        assertEquals("the right edge", 1f, z.pageU(1f), 1e-3f); assertEquals("the top", 0f, z.pageV(0f), 1e-3f)
+        val u = z.u; repeat(100) { z.look(0.6f, 0.4f, 0.03f) }; assertEquals("still in the middle", u, z.u, 0f)
+        z.set(1f); z.look(0.9f, 0.9f, 0.03f); assertEquals(0.7f, z.pageU(0.7f), 1e-4f)
+    }
+    @Test fun zoomIsUnderstoodWhenSpoken() {
+        val z = Zoom()
+        assertTrue(z.said("zoom in")); assertEquals(1.5f, z.times, 0f)
+        assertTrue(z.said("I-zoom mo ng 3 times")); assertEquals(3f, z.times, 0f)
+        assertTrue(z.said("zoom out")); assertEquals(2f, z.times, 0f)
+        assertTrue(z.said("zoom mo ng apat")); assertEquals(4f, z.times, 0f)
+        assertTrue(z.said("zoom off")); assertEquals(1f, z.times, 0f)
+        assertEquals(false, z.said("Open YouTube"))
+    }
 }

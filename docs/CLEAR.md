@@ -20,6 +20,8 @@ made for phones with about 4 GB of memory, including phones without a real gyros
 - Volume up, and the button of Bluetooth earphones or a small remote presses what is looked at; their next and previous scroll (`Headset.kt`).
   Silence is played while the AR view is open, or Android would give the button to another app.
 - Nothing is pressed by looking alone.
+- The page's display never changes its size (`Page.kt`): up to Android 11 its Presentation would close itself, and every page would be black after a full screen video.
+- Zoom magnifies what is in the window up to 5 times (`Zoom.kt`); looking towards an edge moves the part that is shown.
 - A hand in the picture is left out of the head tracking, so windows do not follow it. After a quick turn, or after leaving
   the app, the room is recognised again (`VisualGyro.robust`).
 - Type mic turns speech into text in the page.
