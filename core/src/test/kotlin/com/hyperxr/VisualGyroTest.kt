@@ -2,6 +2,7 @@ package com.hyperxr
 
 import com.hyperxr.headtracking.GrayImage
 import com.hyperxr.headtracking.SkinMask
+import com.hyperxr.headtracking.StillHold
 import com.hyperxr.headtracking.VisualGyro
 import com.hyperxr.math.Quat
 import com.hyperxr.math.Vec3
@@ -145,6 +146,8 @@ class VisualGyroTest {
         return img
     }
 
+    private fun skinOf(hx: Int, hy: Int, r: Int) = SkinMask().look(1L) { x, y -> val dx = x * w - hx; val dy = y * h - hy; dx * dx + dy * dy < r * r || (dy > 0 && kotlin.math.abs(dx) < r * 0.6f) }
+
     /** The head rests; a hand comes up, waits, waves about and leaves. [box]: from which frame the hand is known. */
     private fun handVisit(r: Int, known: Int?, turn: Float = 0f): Float {
         val g = VisualGyro(f, f, w / 2f, h / 2f, robust = true)
@@ -202,14 +205,15 @@ class VisualGyroTest {
 
     /** Like [handVisit] without any hand detector, but with the motion sensors: [turn] degrees a picture from picture 30 on, noticed [late] pictures after. */
     private fun heldVisit(r: Int, turn: Float, late: Int, hand: Boolean = true): Pair<Float, Float> {
-        val g = VisualGyro(f, f, w / 2f, h / 2f, robust = true); val hold = com.hyperxr.headtracking.StillHold()
+        val g = VisualGyro(f, f, w / 2f, h / 2f, robust = true)
         var rest = 0f; var end = 0f
         for (i in 0..69) {
             val hy = if (i < 5) 200 else if (i < 17) 200 - (i - 5) * 11 else if (i < 24) 70 + (i % 5) * 6 else 70 + (i - 24) * 25
             val o = yawPitch(turn * maxOf(0, i - 29).coerceAtMost(25), 0f)
             val before = g.orientation.copy()
+            if (hand) g.mask = skinOf(80 + (i % 9) * 4, hy, r)
             g.process(render(o).let { if (hand) withHand(it, 80 + (i % 9) * 4, hy, r) else it }, i * 50_000_000L)
-            hold.apply(before, g.orientation, (turn == 0f || i < 30 + late || i > 62) && !g.together, i * 50_000_000L, 0.05f)
+            StillHold.apply(before, g.orientation, turn == 0f || i < 30 + late || i > 62, g.tracking, 0.05f)
             end = VisualGyro.angleDeg(g.orientation, expected(yawPitch(0f, 0f), o))
             if (i < 30) rest = maxOf(rest, end)
         }
@@ -229,13 +233,14 @@ class VisualGyroTest {
     @Test fun aTurnCountsEvenWhenTheSensorsMissIt() {
         for (bare in listOf(false, true)) { plain = bare
             for (turn in listOf(0.2f, 0.5f, 2f)) {
-                val g = VisualGyro(f, f, w / 2f, h / 2f, robust = true); val hold = com.hyperxr.headtracking.StillHold(); var worst = 0f
+                val g = VisualGyro(f, f, w / 2f, h / 2f, robust = true); var worst = 0f; var frozen = 0
                 for (i in 0..49) {
                     val o = yawPitch(turn * maxOf(0, i - 10), 0f); val before = g.orientation.copy()
-                    g.process(render(o), i * 33_000_000L); hold.apply(before, g.orientation, !g.together, i * 33_000_000L, 0.033f)
+                    g.process(render(o), i * 33_000_000L); StillHold.apply(before, g.orientation, true, g.tracking, 0.033f)
+                    val step = VisualGyro.angleDeg(g.orientation, before); if (i in 12..49 && step < turn * 0.3f) frozen++
                     worst = maxOf(worst, VisualGyro.angleDeg(g.orientation, expected(yawPitch(0f, 0f), o)))
                 }
-                println("sensors blind, turn $turn, plain $bare: $worst deg"); if (!bare) assertTrue("$turn: $worst", worst < 1.5f)
+                println("sensors blind, turn $turn, plain $bare: $worst deg, frozen $frozen"); assertTrue("$turn: $worst", worst < 2f); assertTrue("windows that stop and jump: $frozen of 38", frozen <= 2)
             }
         }
     }

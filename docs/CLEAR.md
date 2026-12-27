@@ -8,7 +8,7 @@ made for phones with about 4 GB of memory, including phones without a real gyros
 - The resolution never drops. If the phone cannot keep up, sharpening goes first, then extra samples.
 - Without a real gyroscope the head is followed with the camera picture (`Head.kt`).
 - Windows are drawn with the rotation of the very camera picture that is shown (`PoseTrail.kt`), so they stay on the room.
-- While the phone rests by its motion sensors, nothing in the camera picture moves the windows (`StillHold.kt`).
+- The camera picture decides how the head turned. The motion sensors only hold the windows still when the picture tells nothing (`StillHold.kt`): a "virtual" gyroscope reports rest in the middle of a turn, and windows held by it stick to the head and jump.
 - The open palm carries the window, whichever way the fingers point (`Hands.kt`, `Signs.kt`, Google's MediaPipe model, Apache 2.0, on the
   phone). Holding the headset's button while looking at the window, or Move, makes it go with the look until the next press. The model runs only while something with the colour of skin is in sight.
 - The same colour (`SkinMask.kt`) keeps the hand out of head tracking: on a bare wall it would be nearly all there is to follow.

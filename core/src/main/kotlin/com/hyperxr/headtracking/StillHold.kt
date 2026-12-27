@@ -6,35 +6,18 @@ import kotlin.math.exp
 import kotlin.math.max
 
 /**
- * Keeps the rotation measured in the camera picture still while the motion sensors say that the
- * phone itself rests: whatever moves in the picture then is a hand or a person, not the head.
+ * Keeps the view still while the motion sensors say that the phone rests AND the camera picture does
+ * not tell ([VisualGyro.tracking]). The sensors alone never decide: phones that only pretend to have a
+ * gyroscope report rest in the middle of a turn, and the windows then stick to the head and jump.
  */
-class StillHold {
-    private val late = ArrayDeque<Pair<Long, Quat>>()
-    private var holding = false
-
-    /**
-     * [before] and [now]: the rotation before and after one picture; [now] is corrected in place.
-     * The sensors notice a slow turn a little late, so the last moments held back are given back then.
-     */
-    fun apply(before: Quat, now: Quat, still: Boolean, timeNs: Long, dt: Float) {
-        while (late.isNotEmpty() && timeNs - late.first().first > LATE_NS) late.removeFirst()
-        if (still) {
-            holding = true
-            late.addLast(timeNs to before.conjugate(Quat()).mul(now, Quat()))
-            val ang = before.angleTo(now); val step = CREEP * dt
-            if (ang > step) now.set(before.slerp(now, step / ang, Quat())).normalize()
-        } else if (holding) {
-            holding = false
-            val out = before.copy()
-            for ((_, d) in late) out.mul(d, out).normalize()
-            now.set(out.mul(before.conjugate(Quat()).mul(now, Quat()), Quat())).normalize()
-            late.clear()
-        }
+object StillHold {
+    fun apply(before: Quat, now: Quat, still: Boolean, seen: Boolean, dt: Float): Boolean {
+        if (!still || seen) return false
+        val ang = before.angleTo(now); val step = CREEP * dt
+        if (ang > step) now.set(before.slerp(now, step / ang, Quat())).normalize()
+        return true
     }
-    fun clear() { late.clear(); holding = false }
-
-    private companion object { const val LATE_NS = 500_000_000L; const val CREEP = 0.005f }
+    private const val CREEP = 0.005f
 }
 
 /** Whether the phone rests, from its accelerometer and its (slow, shaky) rotation sensor. */

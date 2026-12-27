@@ -69,18 +69,17 @@ class Head(context: Context, forceCamera: Boolean = false) : SensorEventListener
     private val yaw0 = Quat(); private var recenter = true
     private val tmp = Quat(); private val tmp2 = Quat()
 
-    /** The phone itself rests: nothing in the picture may move the windows then. */
+    /** The phone itself rests: counts only when the picture does not tell, see [StillHold]. */
     val rest = RestFinder()
-    private val hold = StillHold()
     @Volatile private var finding = false; private var followNs = 0L
-    /** For the report: pictures held still. */
+    /** For the report: pictures that told nothing while the phone rested. */
     @Volatile var held = 0; private set
     val sensorName get() = gyroscope?.name ?: "none"
 
     fun start() {
         // the sensors choose a new "forward" each time they are switched on
         synchronized(lock) { n = 0; haveSensor = false }
-        handler.post { haveLast = false; rest.clear(); hold.clear() }
+        handler.post { haveLast = false; rest.clear() }
         (sm.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR) ?: sm.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR))?.let { sm.registerListener(this, it, 5000, 0, handler) }
         if (byCamera) sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)?.let { sm.registerListener(this, it, 10000, 0, handler) }
         else gyroscope?.let { sm.registerListener(this, it, 5000, 0, handler) }
@@ -149,8 +148,8 @@ class Head(context: Context, forceCamera: Boolean = false) : SensorEventListener
         // looking for the room after the app was left may turn the view; afterwards only the head may
         val t = SystemClock.elapsedRealtimeNanos(); val dt = ((t - followNs) / 1e9f).coerceIn(0f, 0.2f); followNs = t
         val jump = finding
-        if (finding) { finding = v.lost; hold.clear() }
-        else { val still = rest.still && !v.together; if (still) held++; hold.apply(before, v.orientation, still, t, dt) }
+        if (finding) finding = v.lost
+        else if (StillHold.apply(before, v.orientation, rest.still, v.tracking, dt)) held++
         if (haveUp) headUp().let { if (it.length() in 9.3f..10.3f) v.applyGravity(it, 0.02f) }
         trail.add(shot.stamp, v.orientation, jump)
         byPicture += Math.toDegrees(before.angleTo(v.orientation).toDouble()).toFloat()
