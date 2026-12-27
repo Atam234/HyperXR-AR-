@@ -24,8 +24,14 @@ class Sheet(val w: Int, val h: Int) {
         val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888); val c = Canvas(b)
         // no panel behind the buttons: the room shows between and through them
         text.textAlign = Paint.Align.LEFT
-        if (title.isNotEmpty()) { text.color = Color.WHITE; text.textSize = 44f; c.drawText(cut(title, w - 80f), 40f, 66f, text) }
-        if (note.isNotEmpty()) { text.color = Color.rgb(150, 220, 215); text.textSize = 30f; c.drawText(cut(note, w - 80f), 40f, if (title.isEmpty()) 42f else 108f, text) }
+        fun line(t: String, size: Float, color: Int, y: Float) {
+            text.textSize = size; val x = cut(t, w - 80f)
+            // readable over a bright wall too
+            fill.color = Color.argb(130, 14, 20, 32); c.drawRoundRect(24f, y - size * 1.02f, 56f + text.measureText(x), y + size * 0.36f, 16f, 16f, fill)
+            text.color = color; c.drawText(x, 40f, y, text)
+        }
+        if (title.isNotEmpty()) line(title, 44f, Color.WHITE, 62f)
+        if (note.isNotEmpty()) line(note, 30f, Color.rgb(170, 240, 235), if (title.isEmpty()) 42f else 112f)
         text.textAlign = Paint.Align.CENTER
         for (x in list) {
             fill.color = if (x.id in strong) Color.argb(185, 20, 112, 107) else Color.argb(150, 40, 52, 76)

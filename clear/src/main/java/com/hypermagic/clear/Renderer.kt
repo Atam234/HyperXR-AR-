@@ -105,7 +105,7 @@ class Renderer(private val scene: Scene, private val before: (Renderer) -> Unit,
         if (scene.camera && camera.has) {
             use(video, eye, camTurn, 0f)
             f("uFlat", 1f); glUniform4f(at("uArea"), 0f, 2 * camTanX, camTanY, -camTanY)
-            f("uLight", scene.light); f("uSoft", 0f); f("uAlpha", 1f); f("uSharp", 0f); f("uFine", if (quality == 2) 1f else 0f); f("uRound", 0f)
+            f("uLight", scene.light); f("uSoft", 0.0005f); f("uAlpha", 1f); f("uSharp", 0f); f("uFine", if (quality == 2) 1f else 0f); f("uRound", 0f)
             cameraMatrix(); glUniformMatrix4fv(at("uTex"), 1, false, mat, 0)
             glUniform2f(at("uHalf"), camTanX, camTanY)
             draw(OES, camera.tex)
