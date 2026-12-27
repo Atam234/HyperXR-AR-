@@ -58,6 +58,8 @@ class Head(context: Context, forceCamera: Boolean = false) : SensorEventListener
     @Volatile var byPicture = 0f; private set
     @Volatile var bySensor = 0f; private set
     @Volatile var unmatched = 0; private set
+    /** How far (ms) the last of those was ahead of the newest rotation. */
+    @Volatile var gapMs = 0L; private set
     private val seen = Quat()          // newest camera rotation
     private var haveSeen = false
     private val lastSensor = Quat(); private var haveLast = false
@@ -163,7 +165,7 @@ class Head(context: Context, forceCamera: Boolean = false) : SensorEventListener
     /** Head rotation for the frame drawn now, over the camera picture taken at [stamp] (0 = none is drawn). */
     fun pose(out: Quat, stamp: Long = 0L) {
         if (byCamera && stamp != 0L && trail.at(stamp, tmp)) steadied(tmp, tmp)
-        else if (byCamera && synchronized(lock) { if (haveSeen) tmp.set(seen); haveSeen }) { if (stamp != 0L) unmatched++; steadied(tmp, tmp) }
+        else if (byCamera && synchronized(lock) { if (haveSeen) tmp.set(seen); haveSeen }) { if (stamp != 0L) { unmatched++; gapMs = (stamp - trail.newest) / 1_000_000 }; steadied(tmp, tmp) }
         else synchronized(lock) {
             if (haveSensor) {
                 val i = (n - 1) and 255

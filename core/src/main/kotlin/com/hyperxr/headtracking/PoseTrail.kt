@@ -14,6 +14,9 @@ class PoseTrail {
 
     @Synchronized fun clear() { n = 0; spin.set(0f, 0f, 0f) }
 
+    /** The time of the newest measured picture, 0 when there is none. */
+    val newest: Long @Synchronized get() = if (n == 0) 0L else times[(n - 1) and 31]
+
     /** [jump]: the room was found again, so the difference to the last one is no movement. */
     @Synchronized fun add(ns: Long, q: Quat, jump: Boolean = false) {
         if (n > 0) {

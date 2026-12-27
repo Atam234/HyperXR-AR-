@@ -178,7 +178,7 @@ class ArActivity : Activity() {
     private fun report() {
         prefs.report = "Taps on the headset: $knocks (strongest %.1f, ${knock.readings} readings)\n".format(knock.finder.peak) +
             "Headset button: ${headset.count}, last: ${headset.heard}, connected: ${if (headset.connected) "yes" else "no"}\n" +
-            "Turned: camera %.0f, sensor %.0f degrees, not matched ${head.unmatched}\n".format(head.byPicture, head.bySensor) +
+            "Turned: camera %.0f, sensor %.0f degrees, not matched ${head.unmatched} (${head.gapMs} ms)\n".format(head.byPicture, head.bySensor) +
             "Skin in sight: %.0f%%, light: $light, quality ${renderer.quality}\n".format(eye.skinShare * 100) +
             "Palm: looked ${hands.looks} times, seen ${hands.found}, %.0f ms each\n".format(hands.costMs) +
             "Phone resting: ${head.held} of ${head.frames} pictures, shake %.2f, turn %.1f, ${head.sensorName}\n".format(head.rest.shake, Math.toDegrees(head.rest.turned.toDouble())) +
