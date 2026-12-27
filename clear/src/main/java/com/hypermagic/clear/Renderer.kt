@@ -105,7 +105,7 @@ class Renderer(private val scene: Scene, private val before: (Renderer) -> Unit,
         if (scene.camera && camera.has) {
             use(video, eye, camTurn, 0f)
             f("uFlat", 1f); glUniform4f(at("uArea"), 0f, 2 * camTanX, camTanY, -camTanY)
-            f("uLight", scene.light); f("uSoft", 0.05f); f("uAlpha", 1f); f("uSharp", 0f); f("uFine", if (quality == 2) 1f else 0f); f("uRound", 0f)
+            f("uLight", scene.light); f("uSoft", 0f); f("uAlpha", 1f); f("uSharp", 0f); f("uFine", if (quality == 2) 1f else 0f); f("uRound", 0f)
             cameraMatrix(); glUniformMatrix4fv(at("uTex"), 1, false, mat, 0)
             glUniform2f(at("uHalf"), camTanX, camTanY)
             draw(OES, camera.tex)
@@ -148,6 +148,7 @@ class Renderer(private val scene: Scene, private val before: (Renderer) -> Unit,
         now = p; glUseProgram(p)
         matrix(turn, rot); glUniformMatrix3fv(at("uTurnHead"), 1, false, rot, 0)
         f("uEye", if (eye == 0) -shift else shift); f("uZoom", scene.zoom); f("uFlat", 0f)
+        if (scene.camera && camera.has) glUniform2f(at("uFill"), camTanX * scene.zoom, camTanY * scene.zoom) else glUniform2f(at("uFill"), 0f, 0f)
         glUniform2f(at("uK"), lens.k1, lens.k2)
         val mm = pxPerMm * w / (if (realWidth > 0) realWidth else w)
         val half = w / 2f
@@ -231,6 +232,7 @@ uniform vec4 uArea;       // yaw, width, top, bottom
 uniform mat3 uTurnHead;   // world -> head
 uniform float uFlat, uEye, uZoom;
 uniform vec2 uK, uCentre, uScale;
+uniform vec2 uFill;       // tangents of the camera picture as drawn, 0 = camera off
 out highp vec2 vUv;
 void main() {
     vUv = aUv;
@@ -246,7 +248,15 @@ void main() {
         float r = s * s;
         s -= (s * (1.0 + uK.x * r + uK.y * r * r) - d) / (1.0 + 3.0 * uK.x * r + 5.0 * uK.y * r * r);
     }
-    gl_Position = vec4(uCentre + t * (d > 1e-5 ? s / d : 1.0) * uScale, 0.0, 1.0);
+    vec2 at = uCentre + t * (d > 1e-5 ? s / d : 1.0) * uScale;
+    if (uFill.x > 0.0) {
+        // the camera sees less than the lens shows: towards its edges everything, windows too, is
+        // stretched out to the edge of the screen, the same for both eyes, so nothing around stays black
+        vec2 c = t / uFill, q = c * c;
+        float k = clamp((sqrt(sqrt(q.x * q.x + q.y * q.y)) - 0.68) / 0.32, 0.0, 1.0);
+        at = mix(at, uCentre + c * vec2(1.0 + abs(uCentre.x), 1.0) * 1.04, k * k);
+    }
+    gl_Position = vec4(at, 0.0, 1.0);
 }"""
 
         private const val ROUND = """
