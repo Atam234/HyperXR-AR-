@@ -39,6 +39,7 @@ class AccountActivity : Activity() {
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Color.rgb(14, 20, 32)); addView(bar, LinearLayout.LayoutParams(-1, d(60))) }
         if (Build.VERSION.SDK_INT >= 30) col.setOnApplyWindowInsetsListener { v, i -> i.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime()).let { v.setPadding(it.left, it.top, it.right, it.bottom) }; i }
         setContentView(col)
+        if (Build.VERSION.SDK_INT >= 33) onBackInvokedDispatcher.registerOnBackInvokedCallback(0) { back() }
         val v = try { WebView(this) } catch (t: Throwable) { where.text = "Android's web view is not available"; return }
         web = v; col.addView(v, LinearLayout.LayoutParams(-1, 0, 1f))
         v.settings.apply { javaScriptEnabled = true; domStorageEnabled = true; allowFileAccess = false; allowContentAccess = false }
@@ -57,8 +58,10 @@ class AccountActivity : Activity() {
         where.text = problem.ifEmpty { if (signedIn()) "✓ Signed in. Press Close, then Start AR" else host.ifEmpty { "Opening Google" } }
     }
 
-    @Deprecated("Deprecated in Java")
-    override fun onBackPressed() { web?.let { if (it.canGoBack()) { it.goBack(); return } }; @Suppress("DEPRECATION") super.onBackPressed() }
+    private fun back() { val v = web; if (v != null && v.canGoBack()) v.goBack() else finish() }
+    // Android 13 and newer: the callback set in onCreate
+    @SuppressLint("GestureBackNavigation") @Deprecated("Deprecated in Java")
+    override fun onBackPressed() = back()
     override fun onPause() { runCatching { CookieManager.getInstance().flush() }; super.onPause() }
     override fun onDestroy() { web?.let { (it.parent as? android.view.ViewGroup)?.removeView(it); it.destroy() }; web = null; super.onDestroy() }
 
