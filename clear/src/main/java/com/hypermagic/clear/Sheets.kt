@@ -22,19 +22,14 @@ class Sheet(val w: Int, val h: Int) {
 
     fun draw(list: List<Button>, title: String = "", note: String = "", big: Boolean = false, strong: Set<String> = emptySet()) {
         val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888); val c = Canvas(b)
-        // no panel behind the buttons: the room shows between and through them
+        fill.color = Color.argb(235, 14, 20, 32)
+        c.drawRoundRect(1f, 1f, w - 1f, h - 1f, 34f, 34f, fill)
         text.textAlign = Paint.Align.LEFT
-        fun line(t: String, size: Float, color: Int, y: Float) {
-            text.textSize = size; val x = cut(t, w - 80f)
-            // readable over a bright wall too
-            fill.color = Color.argb(130, 14, 20, 32); c.drawRoundRect(24f, y - size * 1.02f, 56f + text.measureText(x), y + size * 0.36f, 16f, 16f, fill)
-            text.color = color; c.drawText(x, 40f, y, text)
-        }
-        if (title.isNotEmpty()) line(title, 44f, Color.WHITE, 62f)
-        if (note.isNotEmpty()) line(note, 30f, Color.rgb(170, 240, 235), if (title.isEmpty()) 42f else 112f)
+        if (title.isNotEmpty()) { text.color = Color.WHITE; text.textSize = 44f; c.drawText(cut(title, w - 80f), 40f, 66f, text) }
+        if (note.isNotEmpty()) { text.color = Color.rgb(150, 220, 215); text.textSize = 30f; c.drawText(cut(note, w - 80f), 40f, if (title.isEmpty()) 42f else 108f, text) }
         text.textAlign = Paint.Align.CENTER
         for (x in list) {
-            fill.color = if (x.id in strong) Color.argb(185, 20, 112, 107) else Color.argb(150, 40, 52, 76)
+            fill.color = if (x.id in strong) Color.rgb(20, 104, 100) else Color.rgb(37, 48, 70)
             c.drawRoundRect(x.box, 20f, 20f, fill)
             text.color = Color.WHITE; text.textSize = if (big) 38f else 34f
             text.measureText(x.label).let { if (it > x.box.width() - 16f) text.textSize = maxOf(26f, text.textSize * (x.box.width() - 16f) / it) }
@@ -62,7 +57,7 @@ class Sheet(val w: Int, val h: Int) {
 
     companion object {
         private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
-        private val text = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL); setShadowLayer(5f, 0f, 1.5f, Color.argb(230, 0, 0, 0)) }
+        private val text = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL) }
 
         /** [cells] in rows of [cols], filling the box. */
         fun grid(cells: List<Pair<String, String>>, cols: Int, left: Float, top: Float, right: Float, bottom: Float, rows: Int = (cells.size + cols - 1) / cols, gap: Float = 14f): List<Button> {
