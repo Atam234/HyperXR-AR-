@@ -35,7 +35,7 @@ class Hands(private val context: Context, private val head: Head, private val on
     @Volatile var one = false; private set
     private val tips = TipTrack(); private val pose = Quat(); private var tipX = 0f; private var tipY = 0f
     private val fa = com.hyperxr.handtracking.OneEuroFilter(3f, 10f); private val fy = com.hyperxr.handtracking.OneEuroFilter(3f, 10f); private var pictureAt = 0L
-    /** Around the hand, see [Scene.hand], and how far it went since, as tangents. */
+    /** The hand, see [Matte.outline], and how far it went since, as tangents. */
     @Volatile var drawn: FloatArray? = null; private set
     @Volatile var goneX = 0f; private set
     @Volatile var goneY = 0f; private set
@@ -121,11 +121,7 @@ class Hands(private val context: Context, private val head: Head, private val on
 
     /** Notes where the hand and the arm are and starts to follow it from the picture it was found in. */
     private fun outline(p: FloatArray, w: Int, h: Int, tan: Float, asp: Float) {
-        val l = (0..20).minOf { p[it * 2] }; val r = (0..20).maxOf { p[it * 2] }; val t = (0..20).minOf { p[it * 2 + 1] } * asp; val b = (0..20).maxOf { p[it * 2 + 1] } * asp
-        // wide enough for the way it moves until the next look, and for the arm, which goes on from the wrist
-        val more = maxOf(r - l, b - t) * 0.45f
-        val ax = p[0] + (p[0] - p[18]) * 2.5f; val ay = (p[1] + (p[1] - p[19]) * 2.5f) * asp
-        val s = floatArrayOf((minOf(l, ax) - more - 0.5f) * 2 * tan, (maxOf(r, ax) + more - 0.5f) * 2 * tan, (0.5f * asp - minOf(t, ay) + more) * 2 * tan, (0.5f * asp - maxOf(b, ay) - more) * 2 * tan)
+        val s = Matte.outline(FloatArray(42) { if (it % 2 == 0) p[it] else p[it] * asp }, tan, asp)
         val turned = head.rotation == Surface.ROTATION_270
         fun x(i: Int) = p[i * 2] * w
         fun y(i: Int) = p[i * 2 + 1] * h

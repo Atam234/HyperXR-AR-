@@ -32,7 +32,7 @@ class Scene {
     val mark = Area(); var markOn = false
     var cursorA = 0f; var cursorY = 0f; var cursor = 0f; var progress = 0f
     var turned = false
-    /** Around the hand in the camera picture: left, right, top, bottom, and how far it moved since, as tangents. It is drawn over the windows; null = no hand. */
+    /** The hand in the camera picture, see [Matte.outline], and how far it moved since, as tangents. It is drawn over the windows; null = no hand. */
     @Volatile var hand: FloatArray? = null
     @Volatile var handX = 0f; @Volatile var handY = 0f
     val eyeShift get() = 0.0175f   // half the distance between the eyes over the distance of the windows (1.8 m)
@@ -61,14 +61,16 @@ class Renderer(private val scene: Scene, private val before: (Renderer) -> Unit,
 
     private var w = 0; private var h = 0
     private var mesh = 0; private var count = 0
-    private var video = 0; private var sheet = 0; private var shape = 0; private var skin = 0
+    private var video = 0; private var sheet = 0; private var shape = 0; private var skin = 0; private var shadow = 0; private var cut = IntArray(3)
+    private val matte = Matte(); private val box = FloatArray(4); private val points = FloatArray(42); private var handOn = false
     private val loc = HashMap<Int, HashMap<String, Int>>()
     private val rot = FloatArray(9); private val mat = FloatArray(16); private val tmp = FloatArray(16)
     private val q = Quat(); private val dot = Area()
 
     override fun onSurfaceCreated(gl: GL10?, c: EGLConfig?) {
         loc.clear()
-        video = program(VS, VIDEO); sheet = program(VS, SHEET); shape = program(VS, SHAPE); skin = program(VS, HAND)
+        video = program(VS, VIDEO); sheet = program(VS, SHEET); shape = program(VS, SHAPE); skin = program(VS, Matte.HAND); shadow = program(VS, Matte.SHADOW)
+        cut = intArrayOf(program(Matte.VS, Matte.SKIN), program(Matte.VS, Matte.SMOOTH), program(Matte.VS, Matte.EDGE)); matte.create()
         buildMesh()
         scene.items.forEach { it.sheet.lost() }
         for (s in listOf(camera, movie) + pages) {
@@ -93,14 +95,48 @@ class Renderer(private val scene: Scene, private val before: (Renderer) -> Unit,
         latch(camera); for (p in pages) latch(p); latch(movie)
         before(this)
         glDisable(GL_DEPTH_TEST); glDisable(GL_CULL_FACE)
-        glViewport(0, 0, w, h); glClearColor(0f, 0f, 0f, 1f); glClear(GL_COLOR_BUFFER_BIT)
         glBindVertexArray(mesh)
+        cutOut()
+        // the alpha of the screen notes where windows are: only they get a shadow
+        glViewport(0, 0, w, h); glClearColor(0f, 0f, 0f, 0f); glClear(GL_COLOR_BUFFER_BIT)
         for (eye in 0..1) eye(eye)
+        // nothing behind the app may shine through
+        glColorMask(false, false, false, true); glClearColor(0f, 0f, 0f, 1f); glClear(GL_COLOR_BUFFER_BIT); glColorMask(true, true, true, true)
         glBindVertexArray(0)
         val at = pacer.at(if (scene.camera && camera.has) camera.stamp else 0L, System.nanoTime())
         if (at != 0L) EGLExt.eglPresentationTimeANDROID(EGL14.eglGetCurrentDisplay(), EGL14.eglGetCurrentSurface(EGL14.EGL_DRAW), at)
     }
     val pacer = Pacer()
+
+    /** Cuts the hand out of the camera picture that is about to be shown. */
+    private fun cutOut() {
+        val s = scene.hand
+        handOn = false
+        if (s == null || !scene.camera || !camera.has) return
+        val gx = scene.handX; val gy = scene.handY
+        box[0] = maxOf(s[0] + gx, -camTanX); box[1] = minOf(s[1] + gx, camTanX); box[2] = minOf(s[2] + gy, camTanY); box[3] = maxOf(s[3] + gy, -camTanY)
+        if (box[1] - box[0] < 0.01f || box[2] - box[3] < 0.01f) return
+        handOn = true
+        if (!matte.due(camera.stamp, box[0] + box[2] * 7 + s[4] * 13 + s[21] * 17)) return
+        for (i in points.indices) points[i] = s[4 + i] + if (i % 2 == 0) gx else gy
+        for (i in 0..2) {
+            now = cut[i]; glUseProgram(now); matte.into(i)
+            glUniform1i(at("uImage"), 0); glUniform1i(at("uSmall"), 1)
+            if (i != 1) { handMatrix(); glUniformMatrix4fv(at("uTex"), 1, false, mat, 0) }
+            if (i == 0) { glUniform4f(at("uBox"), box[0], box[1], box[2], box[3]); glUniform2fv(at("uP"), 21, points, 0); f("uPalm", Matte.palm(points)) }
+            if (i == 2) small(matte.soft)
+            if (i == 1) draw(GL_TEXTURE_2D, matte.raw) else draw(OES, camera.tex)
+        }
+        glBindFramebuffer(GL_FRAMEBUFFER, 0)
+    }
+
+    private fun small(tex: Int) { glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, tex) }
+
+    /** The part of the camera picture inside [box]. */
+    private fun handMatrix() {
+        cameraMatrix(); Matrix.translateM(mat, 0, 0.5f + box[0] / (2 * camTanX), 0.5f - box[2] / (2 * camTanY), 0f)
+        Matrix.scaleM(mat, 0, (box[1] - box[0]) / (2 * camTanX), (box[2] - box[3]) / (2 * camTanY), 1f)
+    }
 
     private fun eye(eye: Int) {
         glViewport(eye * (w / 2), 0, w / 2, h)
@@ -111,7 +147,7 @@ class Renderer(private val scene: Scene, private val before: (Renderer) -> Unit,
             f("uLight", scene.light); f("uSoft", 0.05f); f("uAlpha", 1f); f("uSharp", 0f); f("uFine", if (quality == 2) 1f else 0f); f("uRound", 0f)
             cameraMatrix(); glUniformMatrix4fv(at("uTex"), 1, false, mat, 0)
             glUniform2f(at("uHalf"), camTanX, camTanY)
-            draw(OES, camera.tex)
+            glColorMask(true, true, true, false); draw(OES, camera.tex); glColorMask(true, true, true, true)
         }
         glEnable(GL_BLEND); glBlendFuncSeparate(GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE)
         scene.head.conjugate(q)
@@ -133,24 +169,22 @@ class Renderer(private val scene: Scene, private val before: (Renderer) -> Unit,
             use(sheet, eye, q, scene.eyeShift); area(i.area); f("uAlpha", i.alpha * (0.4f + 0.6f * scene.solid))
             draw(GL_TEXTURE_2D, t)
         }
-        val s = scene.hand
-        if (s != null && scene.camera && camera.has) {
-            val b = FloatArray(4) { s[it] + if (it < 2) scene.handX else scene.handY }
-            val l = maxOf(b[0], -camTanX); val r = minOf(b[1], camTanX); val t = minOf(b[2], camTanY); val d = maxOf(b[3], -camTanY)
-            if (r > l && t > d) {
-                use(skin, eye, camTurn, 0f)
-                f("uFlat", 1f); glUniform4f(at("uArea"), (l + r) / 2, r - l, t, d); f("uLight", scene.light)
-                // soft only where the box ends inside the picture
-                glUniform4f(at("uEdge"), if (b[0] > -camTanX) 1f else 0f, if (b[1] < camTanX) 1f else 0f, if (b[2] < camTanY) 1f else 0f, if (b[3] > -camTanY) 1f else 0f)
-                cameraMatrix(); Matrix.translateM(mat, 0, 0.5f + l / (2 * camTanX), 0.5f - t / (2 * camTanY), 0f); Matrix.scaleM(mat, 0, (r - l) / (2 * camTanX), (t - d) / (2 * camTanY), 1f)
-                glUniformMatrix4fv(at("uTex"), 1, false, mat, 0)
-                draw(OES, camera.tex)
-            }
-        }
         if (scene.markOn) {
             use(shape, eye, q, scene.eyeShift); area(scene.mark)
             f("uRing", 0f); f("uRound", 0.018f / scene.zoom); glUniform4f(at("uColor"), 0.12f, 0.33f, 0.31f, 0.38f)
             glDrawElements(GL_TRIANGLES, count, GL_UNSIGNED_SHORT, 0)
+        }
+        if (handOn) {
+            // on the windows, a little below the hand
+            use(shadow, eye, camTurn, 0f); handArea(); glUniform2f(at("uGo"), 0.025f, 0.05f)
+            glBlendEquation(GL_FUNC_REVERSE_SUBTRACT); glBlendFuncSeparate(GL_DST_ALPHA, GL_ONE, GL_ZERO, GL_ONE)
+            draw(GL_TEXTURE_2D, matte.soft)
+            glBlendEquation(GL_FUNC_ADD); glBlendFuncSeparate(GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE)
+            use(skin, eye, camTurn, 0f); handArea(); f("uLight", scene.light)
+            // soft only where the box ends inside the picture
+            glUniform4f(at("uEdge"), if (box[0] > -camTanX) 1f else 0f, if (box[1] < camTanX) 1f else 0f, if (box[2] < camTanY) 1f else 0f, if (box[3] > -camTanY) 1f else 0f)
+            handMatrix(); glUniformMatrix4fv(at("uTex"), 1, false, mat, 0)
+            glUniform1i(at("uSmall"), 1); small(matte.fine); draw(OES, camera.tex)
         }
         if (scene.cursor > 0.02f) {
             val r = 0.026f / scene.zoom
@@ -160,6 +194,8 @@ class Renderer(private val scene: Scene, private val before: (Renderer) -> Unit,
             glDrawElements(GL_TRIANGLES, count, GL_UNSIGNED_SHORT, 0)
         }
     }
+
+    private fun handArea() { f("uFlat", 1f); glUniform4f(at("uArea"), (box[0] + box[1]) / 2, box[1] - box[0], box[2], box[3]) }
 
     private val look = com.hyperxr.math.Vec3()
     /** Windows beside or behind the user cost nothing. */
@@ -310,29 +346,6 @@ void main() {
     if (uSoft > 0.0) { vec2 e = smoothstep(vec2(0.0), vec2(uSoft), min(vUv, 1.0 - vUv)); a = e.x * e.y; }
     else a = inside(vUv);
     a *= uAlpha;
-    color = vec4(c * uLight * a, a);
-}"""
-
-        /** The hand from the camera picture, by the colour of skin alone: anything drawn from where the hand was found trails behind it. So it is in front of the windows and not behind them. */
-        private const val HAND = """#version 300 es
-#extension GL_OES_EGL_image_external_essl3 : require
-precision highp float;
-in vec2 vUv;
-uniform samplerExternalOES uImage;
-uniform mat4 uTex;
-uniform float uLight;
-uniform vec4 uEdge;
-out vec4 color;
-vec3 at(vec2 uv) { return texture(uImage, (uTex * vec4(clamp(uv, 0.001, 0.999), 0.0, 1.0)).xy).rgb; }
-void main() {
-    vec2 dx = dFdx(vUv) * 2.5, dy = dFdy(vUv) * 2.5;
-    vec3 c = at(vUv), m = (c + at(vUv + dx) + at(vUv - dx) + at(vUv + dy) + at(vUv - dy)) * 0.2;
-    float y = dot(m, vec3(0.299, 0.587, 0.114)), cr = 0.713 * (m.r - y), cb = 0.564 * (m.b - y);
-    float a = smoothstep(0.018, 0.04, cr) * smoothstep(0.04, 0.075, cr - cb) * smoothstep(0.08, 0.16, y);
-    // redder than any skin: cloth, flowers
-    a *= 1.0 - smoothstep(0.18, 0.24, cr);
-    vec4 e = mix(vec4(1.0), smoothstep(vec4(0.0), vec4(0.12), vec4(vUv.x, 1.0 - vUv.x, vUv.y, 1.0 - vUv.y)), uEdge);
-    a *= e.x * e.y * e.z * e.w;
     color = vec4(c * uLight * a, a);
 }"""
 

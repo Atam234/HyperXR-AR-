@@ -347,4 +347,14 @@ class ClearTest {
         for (t in listOf("Close all windows", "Isara mo lahat")) assertEquals(t, Desk.Said.CLOSE_ALL, Desk.said(t))
         for (t in listOf("Open YouTube", "Search for new songs", "Pindutin mo ang close")) assertEquals(t, null, Desk.said(t))
     }
+
+    @Test fun theOutlineHoldsTheHandAndTheArm() {
+        // the wrist at the lower right, the fingers up to the left, as in the headset
+        val xy = FloatArray(42) { i -> val k = i / 2; if (k == 0) (if (i % 2 == 0) 0.7f else 0.55f) else if (i % 2 == 0) 0.6f - 0.01f * (k % 4) else 0.4f - 0.02f * (k % 4) }
+        val o = Matte.outline(xy, 0.6f, 0.75f)
+        assertEquals(46, o.size)
+        for (k in 0..20) { val x = o[4 + k * 2]; val y = o[5 + k * 2]; assertTrue(x > o[0] && x < o[1] && y < o[2] && y > o[3]) }
+        assertEquals("tangent of the wrist", 0.24f, o[4], 1e-4f); assertEquals(-0.21f, o[5], 1e-4f)
+        assertTrue("the arm", o[1] > 0.24f + 0.12f * Matte.ARM)
+    }
 }

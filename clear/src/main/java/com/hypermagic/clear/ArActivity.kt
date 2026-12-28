@@ -135,8 +135,8 @@ class ArActivity : Activity() {
     /** Edges smoothed by the GPU itself, which costs little on phone chips. */
     private class Smooth(private val tries: List<Int>) : GLSurfaceView.EGLConfigChooser {
         override fun chooseConfig(egl: EGL10, d: EGLDisplay): EGLConfig {
-            for (samples in tries) {
-                val want = intArrayOf(EGL10.EGL_RED_SIZE, 8, EGL10.EGL_GREEN_SIZE, 8, EGL10.EGL_BLUE_SIZE, 8, EGL10.EGL_RENDERABLE_TYPE, 0x40,
+            for (alpha in listOf(8, 0)) for (samples in tries) {
+                val want = intArrayOf(EGL10.EGL_RED_SIZE, 8, EGL10.EGL_GREEN_SIZE, 8, EGL10.EGL_BLUE_SIZE, 8, EGL10.EGL_ALPHA_SIZE, alpha, EGL10.EGL_RENDERABLE_TYPE, 0x40,
                     EGL10.EGL_SAMPLE_BUFFERS, if (samples > 0) 1 else 0, EGL10.EGL_SAMPLES, samples, EGL10.EGL_NONE)
                 val out = arrayOfNulls<EGLConfig>(1); val n = IntArray(1)
                 if (egl.eglChooseConfig(d, want, out, 1, n) && n[0] > 0) return out[0]!!
@@ -333,7 +333,7 @@ class ArActivity : Activity() {
         val c = cur; val m = c.mode; val z = 1f / scene.zoom; val big = m == Mode.MOVIE || c.theater
         carry(dt)
         scene.hand = if (showCamera) hands.drawn else null; scene.handX = hands.goneX; scene.handY = hands.goneY
-        scene.solid += ((if (moving) 0.7f else if (hands.seen && showCamera) 0.85f else 1f) - scene.solid) * (dt * 6f).coerceAtMost(1f)
+        scene.solid += ((if (moving) 0.7f else 1f) - scene.solid) * (dt * 6f).coerceAtMost(1f)
         fun put(a: Area, o: Win, width: Float, top: Float, bottom: Float) { a.yaw = o.a; a.width = width * z; a.top = top * z + o.y; a.bottom = bottom * z + o.y }
         /** Sets where a window is; returns its lower edge. */
         fun lay(o: Win, to: Area): Float {
