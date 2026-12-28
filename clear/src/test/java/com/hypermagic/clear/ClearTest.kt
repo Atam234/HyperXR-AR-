@@ -213,6 +213,25 @@ class ClearTest {
         repeat(10) { assertEquals(none, t.update(hand(0.08f), 0.2f, 0.1f, 100f)) }
     }
 
+    @Test fun aFingerTouchesLikeOnAScreen() {
+        // the other fingers folded
+        fun finger() = hand(0.08f).also { w -> for (k in listOf(9, 13, 17)) { w[k * 3 + 1] = -0.09f; w[(k + 1) * 3 + 1] = -0.1f; w[(k + 3) * 3 + 1] = -0.08f }; w[9 * 3 + 1] = -0.095f }
+        val spread = finger().also { w -> for (k in listOf(9, 13, 17)) w[(k + 3) * 3 + 1] = -0.17f }
+        assertTrue(AirTouch.pointed(finger())); assertFalse(AirTouch.pointed(spread))
+        val press = AirTouch.Act.PRESS; val t = AirTouch()
+        fun n(times: Int, a: Float, w: FloatArray? = finger(), step: Float = 0f): Int { var c = 0; repeat(times) { if (t.update(w, a + it * step, 0f, 100f) == press) c++ }; return c }
+        assertEquals("passes", 0, n(10, -0.6f, step = 0.06f))
+        assertEquals("stops", 1, n(30, 0.2f)); assertEquals(0.2f, t.a, 0.02f)
+        assertEquals("lost for a moment", 0, n(5, 0f, null) + n(20, 0.2f))
+        assertEquals("the next button", 1, n(20, 0.35f))
+        assertEquals("lifted and back", 1, n(9, 0f, null) + n(20, 0.35f))
+        assertEquals("open hand", 0, AirTouch().let { o -> (0..30).count { o.update(spread, 0f, 0f, 100f) == press } })
+        // after a pinch the same finger does not touch there again
+        val p = AirTouch(); var c = 0
+        for (w in List(2) { finger() } + List(3) { hand(0.02f) } + List(20) { finger() }) if (p.update(w, 0f, 0f, 100f) == press) c++
+        assertEquals(1, c)
+    }
+
     @Test fun aPinchThatMovesScrollsAndDoesNotPress() {
         for (way in listOf(1, -1)) {
             val t = AirTouch(); val acts = ArrayList<AirTouch.Act>()

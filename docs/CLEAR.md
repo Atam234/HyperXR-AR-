@@ -11,7 +11,7 @@ made for phones with about 4 GB of memory, including phones without a real gyros
 - The camera picture decides how the head turned. The motion sensors only hold the windows still when the picture tells nothing (`StillHold.kt`): a "virtual" gyroscope reports rest in the middle of a turn, and windows held by it stick to the head and jump.
 - The open palm carries the window, whichever way the fingers point (`Hands.kt`, `Signs.kt`, Google's MediaPipe model, Apache 2.0, on the
   phone). Holding the headset's button while looking at the window, or Move, makes it go with the look until the next press. The model runs only while something with the colour of skin is in sight.
-- Hand control (`Touch.kt`) can be switched on and off, on the first screen and in the AR view. A finger points, a pinch presses, a pinch that moves scrolls.
+- Hand control (`Touch.kt`) can be switched on and off, on the first screen and in the AR view. One stretched finger that stops on something for 0.4 s touches it, once, until it moves on or is folded; a pinch presses too, a pinch that moves scrolls.
   The distance of the hand is measured by its size (`HandDepth`), not by a time-of-flight or LiDAR sensor, which most phones do not have; hands out of reach are ignored.
   A pinch held for a moment presses at once. The hand is drawn over the windows, cut out of the camera picture by the colour of skin (`HAND` in `Renderer.kt`).
   Off, no hand is looked for. The code is our own; ideas came from AR-Touch (github.com/erfansn/AR-Touch, Apache 2.0: two fingertips together as a touch, smoothing)

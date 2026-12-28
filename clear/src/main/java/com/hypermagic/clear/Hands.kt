@@ -20,7 +20,7 @@ import kotlin.math.atan2
 import kotlin.math.hypot
 
 /**
- * Finds the hand in the small camera picture: an open palm, a pointing finger, a pinch ([AirTouch]), on the phone itself, on its own thread. It works only
+ * Finds the hand in the small camera picture: an open palm, a touching finger, a pinch ([AirTouch]), on the phone itself, on its own thread. It works only
  * while something with the colour of skin is in sight: the rest of the time it costs nothing.
  */
 class Hands(private val context: Context, private val head: Head, private val onFail: () -> Unit) {
@@ -33,6 +33,8 @@ class Hands(private val context: Context, private val head: Head, private val on
     @Volatile var point: Palm? = null; private set
     /** Thumb and finger are together. */
     @Volatile var pinched = false; private set
+    /** A finger is about to touch, 0 to 1. */
+    @Volatile var landing = 0f; private set
     /** How far away the hand is (metres), measured by its size; 0 = no hand. */
     @Volatile var distance = 0f; private set
     /** The last distance, and how often the hand pressed or scrolled: for the report. */
@@ -92,7 +94,7 @@ class Hands(private val context: Context, private val head: Head, private val on
     }
 
     private fun fail(t: Throwable) { Log.w("ClearHands", t); problem = "hands: $t"; failed = true; clear(); onFail() }
-    private fun clear() { palm = null; grip = 0f; seen = false; touch.reset(); point = null; pinched = false; distance = 0f; box = null; head.ignore(null) }
+    private fun clear() { palm = null; grip = 0f; seen = false; touch.reset(); point = null; pinched = false; landing = 0f; distance = 0f; box = null; head.ignore(null) }
 
     /** The camera stopped: nothing is held any more. */
     fun rest() { handler.post { logic.update(false, 1000f); last = 0L; clear() } }
@@ -169,10 +171,10 @@ class Hands(private val context: Context, private val head: Head, private val on
         looks++; if (p != null) found++
         logic.update(open, dt, x, y)
         grip = logic.grip
-        if (logic.holding || open) { touch.reset(); point = null; pinched = false }
+        if (logic.holding || open) { touch.reset(); point = null; pinched = false; landing = 0f }
         else {
             val act = touch.update(if (tip == null) null else world, tip?.a ?: 0f, tip?.y ?: 0f, dt)
-            pinched = touch.closed
+            pinched = touch.closed; landing = touch.landing
             val at = if (touch.pointing) Palm(touch.a, touch.y) else null
             point = at
             if (act != AirTouch.Act.NONE && at != null) { acts++; Log.i("ClearHands", "$act at %.2f %.2f, %.0f cm".format(at.a, at.y, distance * 100)); onAct(act, at) }
@@ -180,7 +182,7 @@ class Hands(private val context: Context, private val head: Head, private val on
         if (!logic.holding) palm = null
         else if (open) palm = Palm(x, y)
         // leaves at least as much time to everything else while there is no hand
-        nextAt = now + (if (open || logic.holding || touch.pointing) maxOf(30L, now - t0) else ((now - t0) * 2).coerceIn(if (unsure) 600L else 130L, 700L)) + rest
+        nextAt = now + (if (open || logic.holding || touch.pointing) maxOf(20L, (now - t0) / 2) else ((now - t0) * 2).coerceIn(if (unsure) 600L else 130L, 700L)) + rest
         if (rest > 0) Log.i("ClearHands", "open $open in ${now - t0} ms, palm ${palm?.a} ${palm?.y}")
     }
 }

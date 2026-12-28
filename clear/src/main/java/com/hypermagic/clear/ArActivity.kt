@@ -157,7 +157,7 @@ class ArActivity : Activity() {
     @Volatile private var cameraAt = 0L
     /** The user was told once what the hand can do. */
     private var met = false
-    /** A pinch waits to be pressed where it was made. */
+    /** A touch or a pinch waits to be pressed where it was made. */
     @Volatile private var touchAt: Hands.Palm? = null
     private fun touched(act: AirTouch.Act, at: Hands.Palm) {
         if (!placing.done || view == 2) return
@@ -170,7 +170,7 @@ class ArActivity : Activity() {
     /** Off: the camera picture is not searched for a hand at all. */
     private fun setHands(on: Boolean) {
         prefs.hands = on; hands.on = on; touchAt = null; met = false; drawHome(); bar()
-        say(if (on) "Hands on. Point with a finger, pinch to press" else "Hands off. Use the headset button")
+        say(if (on) "Hands on. Touch a button with one finger" else "Hands off. Use the headset button")
     }
     /** Draws by the clock while the camera gives no pictures. */
     private val beat = object : Runnable {
@@ -180,7 +180,7 @@ class ArActivity : Activity() {
             val want = if (byCamera) GLSurfaceView.RENDERMODE_WHEN_DIRTY else GLSurfaceView.RENDERMODE_CONTINUOUSLY
             if (gl.renderMode != want) gl.renderMode = want
             val cm = hands.distance * 100
-            if (!met && placing.done && note.isEmpty() && cm > 0) { met = true; say("Hand at %.0f cm. Point with a finger, pinch to press".format(cm)) }
+            if (!met && placing.done && note.isEmpty() && cm > 0) { met = true; say("Hand at %.0f cm. Touch a button with one finger".format(cm)) }
             ui.postDelayed(this, 200)
         }
     }
@@ -432,7 +432,7 @@ class ArActivity : Activity() {
         }
         val point = hand && aim.key == PAGE && !held
         scene.cursorA = if (point) aim.a else a; scene.cursorY = if (point) aim.y else y
-        val turn = if (now - signAt < 350) 1f else if (held) 0f else if (hands.pinched) 1f else hands.grip
+        val turn = if (now - signAt < 350) 1f else if (held) 0f else if (hands.pinched) 1f else maxOf(hands.grip, hands.landing)
         scene.progress = turn
         val busy = button != null || now - movedAt < 2500 || turn > 0f
         cursor += ((if (busy && !(big && item == null)) 1f else 0f) - cursor) * (dt * 6f).coerceAtMost(1f); scene.cursor = cursor
@@ -582,7 +582,7 @@ class ArActivity : Activity() {
 
     private fun drawHome() {
         val cells = TILES.map { it.id to it.name } + prefs.videos.take(3).mapIndexed { i, v -> "video:$i" to v.second }
-        home.sheet.draw(Sheet.grid(cells, 3, 40f, 140f, 984f, 545f), "HyperMagic Clear", if (prefs.hands) "Point with a finger and pinch, or look and tap the headset" else "Look at a button and tap the headset with a finger", big = true)
+        home.sheet.draw(Sheet.grid(cells, 3, 40f, 140f, 984f, 545f), "HyperMagic Clear", if (prefs.hands) "Touch a button with one finger, or look and tap the headset" else "Look at a button and tap the headset with a finger", big = true)
     }
 
     private fun bar() {
