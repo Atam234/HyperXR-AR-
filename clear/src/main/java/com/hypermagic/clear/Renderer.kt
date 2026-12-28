@@ -6,7 +6,6 @@ import android.opengl.EGLExt
 import android.opengl.GLES11Ext
 import android.opengl.GLES30.*
 import android.opengl.GLSurfaceView
-import android.opengl.GLUtils
 import android.opengl.Matrix
 import android.view.Surface
 import com.hyperxr.math.Quat
@@ -33,8 +32,8 @@ class Scene {
     val mark = Area(); var markOn = false
     var cursorA = 0f; var cursorY = 0f; var cursor = 0f; var progress = 0f
     var turned = false
-    /** The hand in the camera picture, drawn over the windows, and how far it moved since, as tangents; null = no hand. */
-    @Volatile var hand: HandShape.Drawn? = null
+    /** Around the hand in the camera picture: left, right, top, bottom, and how far it moved since, as tangents. It is drawn over the windows; null = no hand. */
+    @Volatile var hand: FloatArray? = null
     @Volatile var handX = 0f; @Volatile var handY = 0f
     val eyeShift get() = 0.0175f   // half the distance between the eyes over the distance of the windows (1.8 m)
 }
@@ -62,7 +61,7 @@ class Renderer(private val scene: Scene, private val before: (Renderer) -> Unit,
 
     private var w = 0; private var h = 0
     private var mesh = 0; private var count = 0
-    private var video = 0; private var sheet = 0; private var shape = 0; private var skin = 0; private var mask = 0; private var masked: HandShape.Drawn? = null
+    private var video = 0; private var sheet = 0; private var shape = 0; private var skin = 0
     private val loc = HashMap<Int, HashMap<String, Int>>()
     private val rot = FloatArray(9); private val mat = FloatArray(16); private val tmp = FloatArray(16)
     private val q = Quat(); private val dot = Area()
@@ -136,21 +135,13 @@ class Renderer(private val scene: Scene, private val before: (Renderer) -> Unit,
         }
         val s = scene.hand
         if (s != null && scene.camera && camera.has) {
-            val b = FloatArray(4) { s.box[it] + if (it < 2) scene.handX else scene.handY }
-            if (masked !== s) {
-                if (mask == 0) { val id = IntArray(1); glGenTextures(1, id, 0); mask = id[0] }
-                masked = s; glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, mask)
-                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR)
-                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE)
-                GLUtils.texImage2D(GL_TEXTURE_2D, 0, s.bitmap, 0)
-            }
+            val b = FloatArray(4) { s[it] + if (it < 2) scene.handX else scene.handY }
             val l = maxOf(b[0], -camTanX); val r = minOf(b[1], camTanX); val t = minOf(b[2], camTanY); val d = maxOf(b[3], -camTanY)
             if (r > l && t > d) {
                 use(skin, eye, camTurn, 0f)
                 f("uFlat", 1f); glUniform4f(at("uArea"), (l + r) / 2, r - l, t, d); f("uLight", scene.light)
-                glUniform4f(at("uPart"), (l - b[0]) / (b[1] - b[0]), (b[2] - t) / (b[2] - b[3]), (r - l) / (b[1] - b[0]), (t - d) / (b[2] - b[3]))
-                glUniform2f(at("uSkin"), s.r, s.b); glUniform1i(at("uMask"), 1)
-                glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, mask)
+                // soft only where the box ends inside the picture
+                glUniform4f(at("uEdge"), if (b[0] > -camTanX) 1f else 0f, if (b[1] < camTanX) 1f else 0f, if (b[2] < camTanY) 1f else 0f, if (b[3] > -camTanY) 1f else 0f)
                 cameraMatrix(); Matrix.translateM(mat, 0, 0.5f + l / (2 * camTanX), 0.5f - t / (2 * camTanY), 0f); Matrix.scaleM(mat, 0, (r - l) / (2 * camTanX), (t - d) / (2 * camTanY), 1f)
                 glUniformMatrix4fv(at("uTex"), 1, false, mat, 0)
                 draw(OES, camera.tex)
@@ -322,7 +313,7 @@ void main() {
     color = vec4(c * uLight * a, a);
 }"""
 
-        /** The hand from the camera picture: where [HandShape] is solid, and around that by the colour of skin, so it is in front of the windows and not behind them. */
+        /** The hand from the camera picture, by the colour of skin alone: anything drawn from where the hand was found trails behind it. So it is in front of the windows and not behind them. */
         private const val HAND = """#version 300 es
 #extension GL_OES_EGL_image_external_essl3 : require
 precision highp float;
@@ -330,9 +321,7 @@ in vec2 vUv;
 uniform samplerExternalOES uImage;
 uniform mat4 uTex;
 uniform float uLight;
-uniform sampler2D uMask;
-uniform vec4 uPart;
-uniform vec2 uSkin;
+uniform vec4 uEdge;
 out vec4 color;
 vec3 at(vec2 uv) { return texture(uImage, (uTex * vec4(clamp(uv, 0.001, 0.999), 0.0, 1.0)).xy).rgb; }
 void main() {
@@ -340,10 +329,10 @@ void main() {
     vec3 c = at(vUv), m = (c + at(vUv + dx) + at(vUv - dx) + at(vUv + dy) + at(vUv - dy)) * 0.2;
     float y = dot(m, vec3(0.299, 0.587, 0.114)), cr = 0.713 * (m.r - y), cb = 0.564 * (m.b - y);
     float a = smoothstep(0.018, 0.04, cr) * smoothstep(0.04, 0.075, cr - cb) * smoothstep(0.08, 0.16, y);
-    vec2 own = vec2(m.r, m.b) / max(y, 0.1) - uSkin;
-    a = max(a, 1.0 - smoothstep(0.1, 0.2, length(own)));
-    float s = texture(uMask, uPart.xy + vUv * uPart.zw).a;
-    a = max(smoothstep(0.55, 0.9, s), a * smoothstep(0.1, 0.45, s));
+    // redder than any skin: cloth, flowers
+    a *= 1.0 - smoothstep(0.18, 0.24, cr);
+    vec4 e = mix(vec4(1.0), smoothstep(vec4(0.0), vec4(0.12), vec4(vUv.x, 1.0 - vUv.x, vUv.y, 1.0 - vUv.y)), uEdge);
+    a *= e.x * e.y * e.z * e.w;
     color = vec4(c * uLight * a, a);
 }"""
 

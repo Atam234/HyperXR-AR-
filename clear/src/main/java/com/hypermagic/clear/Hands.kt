@@ -35,9 +35,8 @@ class Hands(private val context: Context, private val head: Head, private val on
     @Volatile var one = false; private set
     private val tips = TipTrack(); private val pose = Quat(); private var tipX = 0f; private var tipY = 0f
     private val fa = com.hyperxr.handtracking.OneEuroFilter(3f, 10f); private val fy = com.hyperxr.handtracking.OneEuroFilter(3f, 10f); private var pictureAt = 0L
-    private val shape = HandShape()
-    /** The hand to draw over the windows, and how far it went since, as tangents. */
-    @Volatile var drawn: HandShape.Drawn? = null; private set
+    /** Around the hand, see [Scene.hand], and how far it went since, as tangents. */
+    @Volatile var drawn: FloatArray? = null; private set
     @Volatile var goneX = 0f; private set
     @Volatile var goneY = 0f; private set
     /** How far away the hand is (metres), measured by its size; 0 = no hand. */
@@ -120,18 +119,13 @@ class Hands(private val context: Context, private val head: Head, private val on
         point = Palm(fa.filter(atan2(v.x, -v.z), t), fy.filter(v.y / hypot(v.x, v.z).coerceAtLeast(0.05f), t))
     }
 
-    /** Draws the shape of the hand and starts to follow it from the picture it was found in. */
+    /** Notes where the hand and the arm are and starts to follow it from the picture it was found in. */
     private fun outline(p: FloatArray, w: Int, h: Int, tan: Float, asp: Float) {
-        // the colour of the skin where it surely is skin, as in the shader: red and blue against the brightness
-        var r = 0f; var b = 0f; var n = 0
-        if (points == null) for (i in SKIN) {
-            val x = (p[i * 2] * w).toInt(); val y = (p[i * 2 + 1] * h).toInt(); if (x !in 0 until w || y !in 0 until h) continue
-            val o = (y * w + x) * 3; val cr = bytes[o].toInt() and 255; val cg = bytes[o + 1].toInt() and 255; val cb = bytes[o + 2].toInt() and 255
-            val l = 0.299f * cr + 0.587f * cg + 0.114f * cb; if (l < 25) continue
-            r += cr / l; b += cb / l; n++
-        }
-        val q = FloatArray(42) { if (it % 2 == 0) (p[it] - 0.5f) * 2 * tan else (0.5f - p[it]) * 2 * tan * asp }
-        val s = shape.draw(q, 1f / distance.coerceIn(0.1f, 2f), if (n == 0) 1.25f else r / n, if (n == 0) 0.75f else b / n)
+        val l = (0..20).minOf { p[it * 2] }; val r = (0..20).maxOf { p[it * 2] }; val t = (0..20).minOf { p[it * 2 + 1] } * asp; val b = (0..20).maxOf { p[it * 2 + 1] } * asp
+        // wide enough for the way it moves until the next look, and for the arm, which goes on from the wrist
+        val more = maxOf(r - l, b - t) * 0.45f
+        val ax = p[0] + (p[0] - p[18]) * 2.5f; val ay = (p[1] + (p[1] - p[19]) * 2.5f) * asp
+        val s = floatArrayOf((minOf(l, ax) - more - 0.5f) * 2 * tan, (maxOf(r, ax) + more - 0.5f) * 2 * tan, (0.5f * asp - minOf(t, ay) + more) * 2 * tan, (0.5f * asp - maxOf(b, ay) - more) * 2 * tan)
         val turned = head.rotation == Surface.ROTATION_270
         fun x(i: Int) = p[i * 2] * w
         fun y(i: Int) = p[i * 2 + 1] * h
@@ -234,5 +228,4 @@ class Hands(private val context: Context, private val head: Head, private val on
         if (rest > 0) Log.i("ClearHands", "open $open in ${now - t0} ms, palm ${palm?.a} ${palm?.y}")
     }
 
-    private companion object { val SKIN = intArrayOf(0, 2, 3, 5, 6, 7, 9, 10, 13, 14, 17) }
 }

@@ -171,7 +171,7 @@ class ArActivity : Activity() {
     /** Off: the camera picture is not searched for a hand at all. */
     private fun setHands(on: Boolean) {
         prefs.hands = on; hands.on = on; touchAt = null; met = false; drawHome(); bar()
-        say(if (on) "Hands on. Touch a button with one finger, swipe to scroll" else "Hands off. Use the headset button")
+        say(if (on) "Hands on. Point, then tap with the finger. Swipe to scroll" else "Hands off. Use the headset button")
     }
     /** Draws by the clock while the camera gives no pictures. */
     private val beat = object : Runnable {
@@ -181,7 +181,7 @@ class ArActivity : Activity() {
             val want = if (byCamera) GLSurfaceView.RENDERMODE_WHEN_DIRTY else GLSurfaceView.RENDERMODE_CONTINUOUSLY
             if (gl.renderMode != want) gl.renderMode = want
             val cm = hands.distance * 100
-            if (!met && placing.done && note.isEmpty() && cm > 0) { met = true; say("Hand at %.0f cm. Touch with one finger, swipe to scroll".format(cm)) }
+            if (!met && placing.done && note.isEmpty() && cm > 0) { met = true; say("Hand at %.0f cm. Point, then tap with the finger".format(cm)) }
             ui.postDelayed(this, 200)
         }
     }
@@ -375,7 +375,7 @@ class ArActivity : Activity() {
         val lookA = a; val lookY = y
         val finger = if (placing.done && !moving && !held && showCamera) touchAt ?: hands.point else null
         if (finger != null) { a = finger.a; y = finger.y; lastUsed = now; movedAt = now }
-        if (touchAt != null) { touchAt = null; if (finger != null) { pressed = true; screen.pressed(a, y) } }
+        if (touchAt != null) { touchAt = null; if (finger != null) pressed = true }
 
         val item = scene.items.firstOrNull { it.on && it.area.contains(a, y) && it.alpha > 0.15f }
             ?: if (finger == null || m == Mode.PAGE && area.contains(a, y)) null else scene.items.firstOrNull { it.on && it.alpha > 0.15f && it.area.near(a, y, 0.03f * z) }
@@ -407,8 +407,9 @@ class ArActivity : Activity() {
         val hand = hands.seen && finger == null
         val inMovie = m == Mode.MOVIE && item == null && area.contains(a, y)
         val touched = button?.id ?: if (onWindow) PAGE else if (inMovie) "play" else if (other != null) "win:${other.slot}" else null
-        when (val t = screen.update(finger != null && hands.one, a, y, touched, touched == PAGE, dt * 1000)) {
-            AirTouch.Act.PRESS -> pressed = true
+        when (val t = screen.update(finger != null && hands.one, a, y, touched == PAGE, dt * 1000)) {
+            // counts where the finger was held before the tap
+            AirTouch.Act.PRESS -> touchAt = Hands.Palm(screen.a, screen.y)
             AirTouch.Act.DOWN, AirTouch.Act.UP -> ui.post { flick(t == AirTouch.Act.DOWN) }
             else -> Unit
         }
@@ -591,7 +592,7 @@ class ArActivity : Activity() {
 
     private fun drawHome() {
         val cells = TILES.map { it.id to it.name } + prefs.videos.take(3).mapIndexed { i, v -> "video:$i" to v.second }
-        home.sheet.draw(Sheet.grid(cells, 3, 40f, 140f, 984f, 545f), "HyperMagic Clear", if (prefs.hands) "Touch a button with one finger, or look and tap the headset" else "Look at a button and tap the headset with a finger", big = true)
+        home.sheet.draw(Sheet.grid(cells, 3, 40f, 140f, 984f, 545f), "HyperMagic Clear", if (prefs.hands) "Point at a button, then tap with the finger, or tap the headset" else "Look at a button and tap the headset with a finger", big = true)
     }
 
     private fun bar() {

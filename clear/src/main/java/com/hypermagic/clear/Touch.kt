@@ -49,7 +49,10 @@ class AirTouch {
     private var open = 0; private var looks = 0; private var least = 1f; private var closedMs = 0f; private var gone = 0f
     private var openA = 0f; private var openY = 0f; private var from = 0f; private var scrolled = false; private var pressed = false
 
-    fun reset() { pointing = false; closed = false; open = 0; gone = 0f; one = false; fa.reset(); fy.reset() }
+    /** Since one finger was stretched out alone. It hides the thumb, which then seems to touch it: no pinch comes from there. */
+    private var oneAgo = 9999f; private var hidden = false
+
+    fun reset() { pointing = false; hidden = false; oneAgo = 9999f; closed = false; open = 0; gone = 0f; one = false; fa.reset(); fy.reset() }
 
     /** One look at the hand, [dtMs] after the last. [world]: its points in metres, null = no hand. [ra], [ry]: where the fingertip is. */
     fun update(world: FloatArray?, ra: Float, ry: Float, dtMs: Float): Act {
@@ -65,11 +68,12 @@ class AirTouch {
             gone += dtMs; if (gone > 350f) reset()
             return Act.NONE
         }
-        gone = 0f; one = pointed(world, one)
+        gone = 0f; one = pointed(world, one); oneAgo = if (one) 0f else oneAgo + dtMs
         val gap = gap(world); val x = fa.filter(ra, dtMs / 1000f); val h = fy.filter(ry, dtMs / 1000f)
         if (!closed) {
             pointing = true
-            if (gap >= CLOSE || open < 1) {
+            if (gap < CLOSE && oneAgo < 500f) hidden = true else if (gap > OPEN) hidden = false
+            if (gap >= CLOSE || open < 1 || hidden) {
                 if (gap > OPEN) { open++; openA = x; openY = h }
                 a = x; y = h
                 return Act.NONE
@@ -117,79 +121,64 @@ class AirTouch {
 }
 
 /**
- * One stretched finger, used like on a touch screen. On a button it presses as soon as it has arrived; a tap
- * there presses again, and buttons that go on (up, down) repeat while the finger stays. On a page a quick
- * stroke up or down scrolls, and a finger that stays on a point touches it.
+ * One stretched finger, used like on a touch screen: a tap presses, a quick stroke up or down scrolls.
+ * Pointing alone never presses, however long. A tap is the tip leaving the place where it was held and
+ * coming straight back, whether the finger bends or the whole hand moves; it counts where the tip was held.
  */
 class Touchscreen {
-    private var key: String? = null; private var on = 0f; private var off = 0f
-    private var done = false; private var since = 9999f; private var doneA = 0f; private var doneY = 0f; private var strayed = false
-    private var lost = 0f; private var clock = 0f; private var ready = false; private var slow = 0f; private var restA = 0f; private var restY = 0f
-    private var last = 0; private var lastAt = -9999f
+    /** Where the tap was meant. */
+    var a = 0f; private set
+    var y = 0f; private set
     private class At(val t: Float, val a: Float, val y: Float)
     private val trail = ArrayDeque<At>()
+    private var clock = 0f; private var lost = 0f; private var held = false; private var leftAt = 0f; private var far = 0f; private var outMs = 0f
+    private var pressAt = -9999f; private var last = 0; private var lastAt = -9999f
 
-    fun reset() { key = null; on = 0f; off = 0f; done = false; strayed = false; lost = 0f; ready = false; slow = 0f; trail.clear() }
-    /** Something else pressed here just now. */
-    fun pressed(a: Float, y: Float) { done = true; strayed = false; since = 0f; doneA = a; doneY = y }
+    fun reset() { trail.clear(); held = false; lost = 0f }
 
-    /** [finger]: one is stretched out, its tip at [a], [y] over [key]; [page]: that is a surface, not a button. */
-    fun update(finger: Boolean, a: Float, y: Float, key: String?, page: Boolean, dtMs: Float): AirTouch.Act {
-        clock += dtMs; since += dtMs
-        if (!finger) { lost += dtMs; if (lost > 250f) reset(); return AirTouch.Act.NONE }
+    /** [finger]: one is stretched out, its tip at [x], [h]; [page]: over something that scrolls. */
+    fun update(finger: Boolean, x: Float, h: Float, page: Boolean, dtMs: Float): AirTouch.Act {
+        clock += dtMs
+        // bending the finger for a tap may look like a fist for a moment
+        if (!finger) { lost += dtMs; if (lost > 400f) reset(); return AirTouch.Act.NONE }
         lost = 0f
-        trail.addLast(At(clock, a, y)); while (clock - trail.first().t > SWIPE_MS) trail.removeFirst()
-        val b = trail.lastOrNull { clock - it.t >= 90f } ?: trail.first()
-        val speed = maxOf(abs(a - b.a), abs(y - b.y)) / ((clock - b.t) / 1000f).coerceAtLeast(0.03f)
-        if (key != this.key) {
-            // between two buttons, or trembling at an edge: still the same one for a moment
-            off += dtMs
-            if (this.key != null && off < if (key == null) 200f else 70f) return AirTouch.Act.NONE
-            this.key = key; on = 0f; done = false; strayed = false; ready = false; slow = 0f; trail.clear(); trail.addLast(At(clock, a, y))
+        trail.addLast(At(clock, x, h)); while (clock - trail.first().t > SWIPE_MS) trail.removeFirst()
+        if (page && held) {
+            val from = trail.firstOrNull { abs(h - it.y) > SWIPE && abs(x - it.a) < 0.6f * abs(h - it.y) }
+            if (from != null) {
+                val way = if (h > from.y) 1 else -1
+                trail.clear(); held = false
+                // the finger goes back for the next stroke
+                if (clock - lastAt < if (way == last) 350f else 900f) return AirTouch.Act.NONE
+                last = way; lastAt = clock
+                return if (way > 0) AirTouch.Act.DOWN else AirTouch.Act.UP
+            }
         }
-        off = 0f
-        if (key == null) return AirTouch.Act.NONE
-        return if (page) surface(a, y, speed, dtMs) else button(key, a, y, speed, dtMs)
-    }
-
-    private fun button(key: String, a: Float, y: Float, speed: Float, dtMs: Float): AirTouch.Act {
-        // moving on over a button is no press; up and down are harmless and answer sooner
-        if (speed < if (key in GOES_ON) 0.6f else 0.3f) on += dtMs
-        if (done) {
-            if (maxOf(abs(a - doneA), abs(y - doneY)) > TAP) strayed = true
-            val again = key in GOES_ON && since > 1100f || strayed && since > 450f && speed < 0.3f && (key in GOES_ON || key.startsWith("key:") || key == "del" || key == "space")
-            if (!again) return AirTouch.Act.NONE
-        } else if (on < if (key in GOES_ON) ARRIVE else ARRIVE + 110f) return AirTouch.Act.NONE
-        pressed(a, y)
-        return AirTouch.Act.PRESS
-    }
-
-    private fun surface(a: Float, y: Float, speed: Float, dtMs: Float): AirTouch.Act {
-        // a hand on its way in is no stroke: the finger has to be there first
-        if (speed < 0.25f) { slow += dtMs; if (slow > 60f && !ready) { ready = true; trail.clear(); trail.addLast(At(clock, a, y)) } } else slow = 0f
-        val from = if (ready) trail.firstOrNull { abs(y - it.y) > SWIPE && abs(a - it.a) < 0.6f * abs(y - it.y) } else null
-        if (from != null) {
-            val way = if (y > from.y) 1 else -1
-            trail.clear(); on = 0f; restA = a; restY = y
-            // the finger goes back for the next stroke
-            if (clock - lastAt < if (way == last) 350f else 900f) return AirTouch.Act.NONE
-            last = way; lastAt = clock
-            return if (way > 0) AirTouch.Act.DOWN else AirTouch.Act.UP
+        // from the place a moment ago, which a slow phone may have seen only once since
+        val since = trail.indexOfLast { clock - it.t >= HOLD }
+        val still = since >= 0 && (since until trail.size).all { abs(trail[it].a - x) < STILL && abs(trail[it].y - h) < STILL }
+        val away = if (held) maxOf(abs(x - a), abs(h - y)) else 0f
+        if (held && far > TAP && away < maxOf(STILL, far * 0.35f)) {
+            val tap = outMs > 60f && clock - leftAt < TAP_MS && clock - pressAt > 350f && clock - lastAt > 700f
+            far = 0f; outMs = 0f; leftAt = clock
+            if (tap) { pressAt = clock; return AirTouch.Act.PRESS }
+        } else if (held && away > STILL) {
+            far = maxOf(far, away); if (away > TAP * 0.7f) outMs += dtMs
+            if (clock - leftAt > TAP_MS || far > SWIPE * 1.2f) held = false
+        } else if (held) leftAt = clock
+        if (still && (!held || far == 0f || clock - leftAt > 300f)) {
+            // the place a moment ago: a tap may just have begun. The way there is no stroke either
+            a = trail[since].a; y = trail[since].y
+            if (!held) repeat(since) { trail.removeFirst() }
+            held = true; far = 0f; outMs = 0f; leftAt = clock
         }
-        if (done && maxOf(abs(a - doneA), abs(y - doneY)) > AWAY) done = false
-        if (done || maxOf(abs(a - restA), abs(y - restY)) > STILL) { on = 0f; restA = a; restY = y; return AirTouch.Act.NONE }
-        restA += (a - restA) * 0.1f; restY += (y - restY) * 0.1f; on += dtMs
-        if (on < STAY || clock - lastAt < 900f) return AirTouch.Act.NONE
-        pressed(a, y)
-        return AirTouch.Act.PRESS
+        return AirTouch.Act.NONE
     }
 
     companion object {
         // milliseconds and radians
-        private const val ARRIVE = 170f; private const val STAY = 520f
-        private const val TAP = 0.035f; private const val STILL = 0.045f; private const val AWAY = 0.09f
+        private const val HOLD = 110f; private const val STILL = 0.022f; private const val TAP = 0.045f; private const val TAP_MS = 750f
         private const val SWIPE = 0.13f; private const val SWIPE_MS = 500f
-        val GOES_ON = setOf("up", "down", "loud", "less", "more")
     }
 }
 

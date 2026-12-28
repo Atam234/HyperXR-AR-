@@ -220,31 +220,48 @@ class ClearTest {
         photos.forEach { assertEquals(it.first, it.first == "pointing_up", AirTouch.pointed(it.third)) }
     }
 
-    /** Moves the finger to [y] in [ms] over [key] and gives what came of it. */
-    private fun Touchscreen.go(from: Float, to: Float, ms: Int, key: String?, finger: Boolean = true) =
-        (0 until ms / 33).map { update(finger, 0.2f, from + (to - from) * it * 33 / ms, key, key == "page", 33f) }.filter { it != AirTouch.Act.NONE }
-
-    @Test fun aFingerTapsButtonsLikeOnAScreen() {
-        val press = listOf(AirTouch.Act.PRESS); val none = emptyList<AirTouch.Act>()
-        val t = Touchscreen()
-        assertEquals("rests on a switch", press, t.go(0f, 0f, 4000, "voice"))
-        assertEquals("another button", press, t.go(0f, 0f, 900, "back"))
-        assertEquals("not seen for a moment", none, t.go(0f, 0f, 200, "back", false) + t.go(0f, 0f, 900, "back"))
-        assertEquals("lifted and back", press, t.go(0f, 0f, 400, "back", false) + t.go(0f, 0f, 900, "back"))
-        assertEquals("passes", none, Touchscreen().let { p -> (0..20).map { p.update(true, it * 0.03f, 0f, "b" + it / 5, false, 33f) }.filter { it != AirTouch.Act.NONE } })
-        assertEquals("down goes on", 4, Touchscreen().go(0f, 0f, 3700, "down").size)
-        // a finger that taps up and down on the button, as in the user's recording
-        val d = Touchscreen(); assertEquals("taps", 3, (0..2).sumOf { d.go(0f, 0f, 300, "down").size + d.go(0f, 0.05f, 120, "down").size + d.go(0.05f, 0f, 120, "down").size })
+    @Test fun aPointingFingerThatHidesTheThumbIsNoPinch() {
+        fun fold(w: FloatArray) = w.also { for (k in listOf(9, 13, 17)) { w[k * 3 + 1] = -0.09f; w[(k + 1) * 3 + 1] = -0.1f; w[(k + 3) * 3 + 1] = -0.08f }; w[9 * 3 + 1] = -0.095f }
+        val t = AirTouch(); var n = 0
+        for (w in List(5) { fold(hand(0.08f)) } + List(12) { fold(hand(0.02f)) } + List(5) { fold(hand(0.08f)) }) if (t.update(w, 0f, 0f, 100f) != AirTouch.Act.NONE) n++
+        assertEquals(0, n)
     }
 
-    @Test fun aFingerSwipesAndTouchesAPage() {
+    /** Moves the finger from one height to another in [ms] and gives what came of it. */
+    private fun Touchscreen.go(from: Float, to: Float, ms: Int, page: Boolean = false, finger: Boolean = true, x: Float = 0.2f) =
+        (1..ms / 33).map { update(finger, x, from + (to - from) * it * 33 / ms, page, 33f) }.filter { it != AirTouch.Act.NONE }
+
+    @Test fun pointingAloneNeverPresses() {
+        val none = emptyList<AirTouch.Act>()
+        for (page in listOf(false, true)) {
+            val t = Touchscreen()
+            assertEquals("rests", none, t.go(0f, 0f, 20_000, page))
+            assertEquals("trembles", none, (0..300).map { t.update(true, 0.2f + 0.015f * kotlin.math.sin(it * 0.9f), 0.015f * kotlin.math.cos(it * 0.7f), page, 33f) }.filter { it != AirTouch.Act.NONE })
+            assertEquals("goes on to the next", none, t.go(0f, 0.1f, 400, page) + t.go(0.1f, 0.1f, 2000, page))
+            assertEquals("comes back late", none, t.go(0.1f, 0f, 400, page) + t.go(0f, 0f, 1500, page))
+        }
+    }
+
+    @Test fun aTapPressesWhereTheFingerWasHeld() {
+        val press = listOf(AirTouch.Act.PRESS); val t = Touchscreen()
+        fun tap() = t.go(0f, -0.07f, 170) + t.go(-0.07f, 0f, 170)
+        assertEquals(emptyList<AirTouch.Act>(), t.go(0f, 0f, 500))
+        assertEquals(press, tap()); assertEquals(0f, t.y, 0.01f); assertEquals(0.2f, t.a, 0.01f)
+        assertEquals("again", press + press, t.go(0f, 0f, 300) + tap() + t.go(0f, 0f, 300) + tap())
+        val slow = Touchscreen(); val seen = listOf(0f, 0f, 0f, -0.07f, -0.07f, 0f, 0f, 0f, 0f).map { slow.update(true, 0.2f, it, false, 150f) }
+        assertEquals("on a slow phone", press, seen.filter { it != AirTouch.Act.NONE })
+        // the finger bends so far that it is no stretched finger for a moment
+        assertEquals("bent", press, t.go(0f, 0f, 500) + t.go(0f, -0.06f, 130) + t.go(-0.06f, -0.06f, 130, finger = false) + t.go(-0.06f, 0f, 130) + t.go(0f, 0f, 300))
+    }
+
+    @Test fun aFingerSwipesAPage() {
         val t = Touchscreen(); val none = emptyList<AirTouch.Act>()
-        assertEquals("comes in from below", none, t.go(-0.4f, 0f, 400, "page"))
-        assertEquals("swipe up", listOf(AirTouch.Act.DOWN), t.go(0f, 0f, 200, "page") + t.go(0f, 0.2f, 200, "page"))
-        assertEquals("the way back", none, t.go(0.2f, 0f, 300, "page"))
-        assertEquals("again", listOf(AirTouch.Act.DOWN), t.go(0f, 0f, 200, "page") + t.go(0f, 0.2f, 200, "page"))
-        assertEquals("stays", listOf(AirTouch.Act.PRESS), t.go(0.2f, 0.2f, 4000, "page"))
-        assertEquals("swipe down", listOf(AirTouch.Act.UP), t.go(0.2f, 0f, 200, "page"))
+        assertEquals("comes in from below", none, t.go(-0.4f, 0f, 400, true))
+        assertEquals("swipe up", listOf(AirTouch.Act.DOWN), t.go(0f, 0f, 400, true) + t.go(0f, 0.2f, 200, true))
+        assertEquals("the way back", none, t.go(0.2f, 0f, 300, true))
+        assertEquals("again", listOf(AirTouch.Act.DOWN), t.go(0f, 0f, 300, true) + t.go(0f, 0.2f, 200, true))
+        assertEquals("swipe down", listOf(AirTouch.Act.UP), t.go(0.2f, 0.2f, 1000, true) + t.go(0.2f, 0f, 200, true))
+        assertEquals("not on buttons", none, t.go(0f, 0f, 1000) + t.go(0f, 0.2f, 200))
     }
 
     @Test fun theFingertipIsFollowedFromAnOldPicture() {
