@@ -159,6 +159,7 @@ class ArActivity : Activity() {
     private var met = false
     /** A touch or a pinch waits to be pressed where it was made. */
     @Volatile private var touchAt: Hands.Palm? = null
+    private val screen = Touchscreen()
     private fun touched(act: AirTouch.Act, at: Hands.Palm) {
         if (!placing.done || view == 2) return
         when (act) {
@@ -170,7 +171,7 @@ class ArActivity : Activity() {
     /** Off: the camera picture is not searched for a hand at all. */
     private fun setHands(on: Boolean) {
         prefs.hands = on; hands.on = on; touchAt = null; met = false; drawHome(); bar()
-        say(if (on) "Hands on. Touch a button with one finger" else "Hands off. Use the headset button")
+        say(if (on) "Hands on. Touch a button with one finger, swipe to scroll" else "Hands off. Use the headset button")
     }
     /** Draws by the clock while the camera gives no pictures. */
     private val beat = object : Runnable {
@@ -180,7 +181,7 @@ class ArActivity : Activity() {
             val want = if (byCamera) GLSurfaceView.RENDERMODE_WHEN_DIRTY else GLSurfaceView.RENDERMODE_CONTINUOUSLY
             if (gl.renderMode != want) gl.renderMode = want
             val cm = hands.distance * 100
-            if (!met && placing.done && note.isEmpty() && cm > 0) { met = true; say("Hand at %.0f cm. Touch a button with one finger".format(cm)) }
+            if (!met && placing.done && note.isEmpty() && cm > 0) { met = true; say("Hand at %.0f cm. Touch with one finger, swipe to scroll".format(cm)) }
             ui.postDelayed(this, 200)
         }
     }
@@ -331,7 +332,7 @@ class ArActivity : Activity() {
 
         val c = cur; val m = c.mode; val z = 1f / scene.zoom; val big = m == Mode.MOVIE || c.theater
         carry(dt)
-        scene.hand = if (showCamera) hands.box else null
+        scene.hand = if (showCamera) hands.drawn else null; scene.handX = hands.goneX; scene.handY = hands.goneY
         scene.solid += ((if (moving) 0.7f else if (hands.seen && showCamera) 0.85f else 1f) - scene.solid) * (dt * 6f).coerceAtMost(1f)
         fun put(a: Area, o: Win, width: Float, top: Float, bottom: Float) { a.yaw = o.a; a.width = width * z; a.top = top * z + o.y; a.bottom = bottom * z + o.y }
         /** Sets where a window is; returns its lower edge. */
@@ -374,10 +375,11 @@ class ArActivity : Activity() {
         val lookA = a; val lookY = y
         val finger = if (placing.done && !moving && !held && showCamera) touchAt ?: hands.point else null
         if (finger != null) { a = finger.a; y = finger.y; lastUsed = now; movedAt = now }
-        if (touchAt != null) { touchAt = null; if (finger != null) pressed = true }
+        if (touchAt != null) { touchAt = null; if (finger != null) { pressed = true; screen.pressed(a, y) } }
 
         val item = scene.items.firstOrNull { it.on && it.area.contains(a, y) && it.alpha > 0.15f }
-        val button = item?.sheet?.hit(item.area.u(a), item.area.v(y))
+            ?: if (finger == null || m == Mode.PAGE && area.contains(a, y)) null else scene.items.firstOrNull { it.on && it.alpha > 0.15f && it.area.near(a, y, 0.03f * z) }
+        val button = if (finger == null) item?.sheet?.hit(item.area.u(a), item.area.v(y)) else item?.sheet?.near(item.area.u(a), item.area.v(y), 0.03f * z / item.area.width)
         val onWindow = m == Mode.PAGE && item == null && area.contains(a, y)
         val other = if (item != null || area.contains(a, y)) null else all.firstOrNull { it !== c && areas[it.slot].contains(a, y) }
         beside = other
@@ -404,8 +406,14 @@ class ArActivity : Activity() {
         // the button, or the point, that a tap presses
         val hand = hands.seen && finger == null
         val inMovie = m == Mode.MOVIE && item == null && area.contains(a, y)
+        val touched = button?.id ?: if (onWindow) PAGE else if (inMovie) "play" else if (other != null) "win:${other.slot}" else null
+        when (val t = screen.update(finger != null && hands.one, a, y, touched, touched == PAGE, dt * 1000)) {
+            AirTouch.Act.PRESS -> pressed = true
+            AirTouch.Act.DOWN, AirTouch.Act.UP -> ui.post { flick(t == AirTouch.Act.DOWN) }
+            else -> Unit
+        }
         if (aimMode != m) { aimMode = m; aim.clear() }
-        aim.update(button?.id ?: if (onWindow) PAGE else if (inMovie) "play" else if (other != null) "win:${other.slot}" else null, a, y, if (onWindow) 0.03f * z else 0f, hand, dt * 1000)
+        aim.update(touched, a, y, if (onWindow) 0.03f * z else 0f, hand, dt * 1000)
         val sign = signed; signed = false
         val shown = if (hand || now - signAt < 350) aim.key ?: button?.id else button?.id
         scene.markOn = going
@@ -432,10 +440,11 @@ class ArActivity : Activity() {
         }
         val point = hand && aim.key == PAGE && !held
         scene.cursorA = if (point) aim.a else a; scene.cursorY = if (point) aim.y else y
-        val turn = if (now - signAt < 350) 1f else if (held) 0f else if (hands.pinched) 1f else maxOf(hands.grip, hands.landing)
+        val turn = if (now - signAt < 350) 1f else if (held) 0f else if (hands.pinched) 1f else hands.grip
         scene.progress = turn
         val busy = button != null || now - movedAt < 2500 || turn > 0f
-        cursor += ((if (busy && !(big && item == null)) 1f else 0f) - cursor) * (dt * 6f).coerceAtMost(1f); scene.cursor = cursor
+        // with the hands on, the finger is the pointer: no dot in the way
+        cursor += ((if (busy && !(hands.on && showCamera) && !(big && item == null)) 1f else 0f) - cursor) * (dt * 6f).coerceAtMost(1f); scene.cursor = cursor
 
         // the bar steps back while something is watched
         val near = abs(turn(a - placeA)) < 0.62f * z && y < dock.area.top + 0.05f * z && y > dock.area.bottom - 0.15f * z

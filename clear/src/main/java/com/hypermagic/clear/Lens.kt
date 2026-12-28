@@ -27,6 +27,7 @@ class Lens(val k1: Float, val k2: Float, val screenToLensMm: Float) {
 class Area(@JvmField var yaw: Float = 0f, @JvmField var width: Float = 1f, @JvmField var top: Float = 0.3f, @JvmField var bottom: Float = -0.3f) {
     fun u(a: Float) = 0.5f + (a - yaw) / width
     fun v(y: Float) = (top - y) / (top - bottom)
+    fun near(a: Float, y: Float, by: Float) = a in yaw - width / 2 - by..yaw + width / 2 + by && y in bottom - by..top + by
     fun contains(a: Float, y: Float) = u(a) in 0f..1f && v(y) in 0f..1f
 }
 

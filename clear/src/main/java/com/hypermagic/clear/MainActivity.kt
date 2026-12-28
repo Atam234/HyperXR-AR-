@@ -118,7 +118,7 @@ class MainActivity : Activity() {
         fun hands() = if (prefs.hands) "Hand control: on" else "Hand control: off"
         sw = button(hands(), false, 8) { prefs.hands = !prefs.hands; sw.text = hands() }
         handSwitch = { sw.text = hands() }
-        text("PRESS: stretch one finger, the others folded, 20 to 60 cm from the camera. Put its tip on a button and stop there, like on a touch screen. To press again, lift the finger and put it back.\nSCROLL: hold thumb and finger together and move the hand up or down.\nMOVE A WINDOW: show the open palm, hold it still, then move it.\n\nOff saves work: the app then never looks for a hand.", 15f, DIM, 8)
+        text("PRESS: stretch one finger, the others folded, 20 to 60 cm from the camera, and tap a button with it like on a touch screen. Up and Down go on while the finger stays.\nSCROLL: swipe up or down over the page with that finger.\nTOUCH A PAGE: keep the finger on a video or a link for half a second.\nMOVE A WINDOW: show the open palm, hold it still, then move it.\n\nOff saves work: the app then never looks for a hand.", 15f, DIM, 8)
         text("Headset", 18f, top = 28)
         val now = ViewerCatalog.byId(prefs.viewer) ?: ViewerCatalog.all.first()
         lateinit var pick: Button

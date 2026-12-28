@@ -27,14 +27,19 @@ class Hands(private val context: Context, private val head: Head, private val on
     /** Where an open palm points in the room: direction and height like [Area]. */
     class Palm(val a: Float, val y: Float)
     @Volatile var palm: Palm? = null; private set
-    /** Around the hand in the camera picture, see [Scene.hand]. */
-    @Volatile var box: FloatArray? = null; private set
     /** Where a finger points; null = nothing points. */
     @Volatile var point: Palm? = null; private set
     /** Thumb and finger are together. */
     @Volatile var pinched = false; private set
-    /** A finger is about to touch, 0 to 1. */
-    @Volatile var landing = 0f; private set
+    /** One finger is stretched out and [point] is its tip, followed in every picture. */
+    @Volatile var one = false; private set
+    private val tips = TipTrack(); private val pose = Quat(); private var tipX = 0f; private var tipY = 0f
+    private val fa = com.hyperxr.handtracking.OneEuroFilter(3f, 10f); private val fy = com.hyperxr.handtracking.OneEuroFilter(3f, 10f); private var pictureAt = 0L
+    private val shape = HandShape()
+    /** The hand to draw over the windows, and how far it went since, as tangents. */
+    @Volatile var drawn: HandShape.Drawn? = null; private set
+    @Volatile var goneX = 0f; private set
+    @Volatile var goneY = 0f; private set
     /** How far away the hand is (metres), measured by its size; 0 = no hand. */
     @Volatile var distance = 0f; private set
     /** The last distance, and how often the hand pressed or scrolled: for the report. */
@@ -61,7 +66,6 @@ class Hands(private val context: Context, private val head: Head, private val on
     @Volatile var on = false; set(v) { if (field != v) { field = v; if (v) handler.post { try { model() } catch (t: Throwable) { fail(t) } } else rest() } }
     /** Something with the colour of skin is in the picture. */
     @Volatile var near = false
-    private var farAt = 0L
 
     /** Test builds: a picture to look at instead of the camera's. */
     @Volatile var photo: android.graphics.Bitmap? = null
@@ -81,20 +85,66 @@ class Hands(private val context: Context, private val head: Head, private val on
 
     /** Takes a copy of the picture when it is time for another look. Camera thread. */
     fun offer(img: Image, tan: Float) {
-        // a hand that left is let go of at once
-        if (!near && points == null && photo == null) { if (seen || palm != null) { if (farAt == 0L) farAt = SystemClock.uptimeMillis() else if (SystemClock.uptimeMillis() - farAt > 300) rest() }; return }
-        farAt = 0L
+        if (!on || failed) return
+        if (seen || busy || near) follow(img, tan)
+        // strong light takes the colour out of skin: a hand that was found is looked for anyway, and now and then any
+        if (!near && !seen && palm == null && points == null && photo == null && SystemClock.uptimeMillis() - last < 1500) return
         if (!on || failed || busy || rest < 0 || SystemClock.uptimeMillis() < nextAt) return
         busy = true
         val w = img.width; val h = img.height
         // one bad picture must not end it: without this, no hand was ever looked for again
         try { copy(img, w, h) } catch (t: Throwable) { problem = "picture ${w}x$h ${img.planes.map { "${it.rowStride}/${it.pixelStride}/${it.buffer.limit()}" }}: $t"; Log.w("ClearHands", problem); nextAt = SystemClock.uptimeMillis() + 500; busy = false; return }
         if (!head.at(img.timestamp, at)) at.identity()
+        taken = img.timestamp
         if (!handler.post { try { look(w, h, tan) } catch (t: Throwable) { fail(t) } finally { busy = false } }) busy = false
     }
 
+    private var taken = 0L
+
+    /** Every picture: where the fingertip went since the hand was last found. Camera thread. */
+    private fun follow(img: Image, tan: Float) = synchronized(tips) {
+        val w = img.width; val h = img.height; val y = img.planes[0]
+        val found = tips.picture(w, h, img.timestamp) { px ->
+            val b = y.buffer.duplicate()
+            for (r in 0 until h) { b.position(r * y.rowStride); b.get(px, r * w, w) }
+        }
+        val dt = (img.timestamp - pictureAt) / 1e9f; pictureAt = img.timestamp
+        if (!found || points != null) return@synchronized
+        val way = if (head.rotation == Surface.ROTATION_270) -1f else 1f
+        val dx = tips.dx * way; val dy = tips.dy * way
+        goneX = dx / w * 2 * tan; goneY = -dy / w * 2 * tan
+        if (!one || pinched) { fa.reset(); fy.reset(); return@synchronized }
+        if (!head.at(img.timestamp, pose)) pose.identity()
+        val v = pose.rotate(Vec3(((tipX + dx) / w - 0.5f) * 2 * tan, (0.5f * h - tipY - dy) / w * 2 * tan, -1f))
+        val t = dt.coerceIn(0.01f, 0.2f)
+        point = Palm(fa.filter(atan2(v.x, -v.z), t), fy.filter(v.y / hypot(v.x, v.z).coerceAtLeast(0.05f), t))
+    }
+
+    /** Draws the shape of the hand and starts to follow it from the picture it was found in. */
+    private fun outline(p: FloatArray, w: Int, h: Int, tan: Float, asp: Float) {
+        // the colour of the skin where it surely is skin, as in the shader: red and blue against the brightness
+        var r = 0f; var b = 0f; var n = 0
+        if (points == null) for (i in SKIN) {
+            val x = (p[i * 2] * w).toInt(); val y = (p[i * 2 + 1] * h).toInt(); if (x !in 0 until w || y !in 0 until h) continue
+            val o = (y * w + x) * 3; val cr = bytes[o].toInt() and 255; val cg = bytes[o + 1].toInt() and 255; val cb = bytes[o + 2].toInt() and 255
+            val l = 0.299f * cr + 0.587f * cg + 0.114f * cb; if (l < 25) continue
+            r += cr / l; b += cb / l; n++
+        }
+        val q = FloatArray(42) { if (it % 2 == 0) (p[it] - 0.5f) * 2 * tan else (0.5f - p[it]) * 2 * tan * asp }
+        val s = shape.draw(q, 1f / distance.coerceIn(0.1f, 2f), if (n == 0) 1.25f else r / n, if (n == 0) 0.75f else b / n)
+        val turned = head.rotation == Surface.ROTATION_270
+        fun x(i: Int) = p[i * 2] * w
+        fun y(i: Int) = p[i * 2 + 1] * h
+        synchronized(tips) {
+            tipX = x(8); tipY = y(8)
+            if (turned) tips.found(taken, w - 1 - x(8), h - 1 - y(8), w - 1 - x(7), h - 1 - y(7)) else tips.found(taken, x(8), y(8), x(7), y(7))
+            val way = if (turned) -1f else 1f
+            goneX = tips.dx * way / w * 2 * tan; goneY = -tips.dy * way / w * 2 * tan; drawn = s
+        }
+    }
+
     private fun fail(t: Throwable) { Log.w("ClearHands", t); problem = "hands: $t"; failed = true; clear(); onFail() }
-    private fun clear() { palm = null; grip = 0f; seen = false; touch.reset(); point = null; pinched = false; landing = 0f; distance = 0f; box = null; head.ignore(null) }
+    private fun clear() { palm = null; grip = 0f; seen = false; touch.reset(); point = null; pinched = false; one = false; drawn = null; tips.stop(); distance = 0f; head.ignore(null) }
 
     /** The camera stopped: nothing is held any more. */
     fun rest() { handler.post { logic.update(false, 1000f); last = 0L; clear() } }
@@ -151,7 +201,7 @@ class Hands(private val context: Context, private val head: Head, private val on
         val asp = h.toFloat() / w
         var open = false; var x = 0f; var y = 0f; var tip: Palm? = null
         if (p == null) {
-            if (++misses > 2) { seen = false; distance = 0f; box = null; head.ignore(null) }
+            if (++misses > 2) { seen = false; drawn = null; tips.stop(); distance = 0f; head.ignore(null) }
         } else {
             misses = 0
             val xy = FloatArray(42) { if (it % 2 == 0) p[it] else p[it] * asp }
@@ -161,22 +211,20 @@ class Hands(private val context: Context, private val head: Head, private val on
             distance = HandDepth.metres(xy, world, tan); lastDistance = distance
             if (distance in HandDepth.REACH) tip = ray(8) else open = open && logic.holding
             seen = true
-            // wide enough for the way it moves until the next look
-            val l = (0..20).minOf { p[it * 2] }; val r = (0..20).maxOf { p[it * 2] }; val t = (0..20).minOf { p[it * 2 + 1] }; val b = (0..20).maxOf { p[it * 2 + 1] }
-            val more = maxOf(r - l, (b - t) * asp) * 0.45f
-            box = floatArrayOf((l - more - 0.5f) * 2 * tan, (r + more - 0.5f) * 2 * tan, (0.5f - t + more / asp) * 2 * tan * asp, (0.5f - b - more / asp) * 2 * tan * asp)
+            outline(p, w, h, tan, asp)
             // the hand moves by itself: the head tracking must not follow it
             head.ignore((0..20).let { i -> floatArrayOf(i.minOf { p[it * 2] } - 0.05f, i.minOf { p[it * 2 + 1] } - 0.05f, i.maxOf { p[it * 2] } + 0.05f, i.maxOf { p[it * 2 + 1] } + 0.05f) })
         }
         looks++; if (p != null) found++
         logic.update(open, dt, x, y)
         grip = logic.grip
-        if (logic.holding || open) { touch.reset(); point = null; pinched = false; landing = 0f }
+        if (logic.holding || open) { touch.reset(); point = null; pinched = false; one = false }
         else {
             val act = touch.update(if (tip == null) null else world, tip?.a ?: 0f, tip?.y ?: 0f, dt)
-            pinched = touch.closed; landing = touch.landing
+            pinched = touch.closed; one = touch.one && touch.pointing && !touch.closed
             val at = if (touch.pointing) Palm(touch.a, touch.y) else null
-            point = at
+            // in between, the tip is followed
+            if (at == null || pinched || !one || points != null || point == null) point = at
             if (act != AirTouch.Act.NONE && at != null) { acts++; Log.i("ClearHands", "$act at %.2f %.2f, %.0f cm".format(at.a, at.y, distance * 100)); onAct(act, at) }
         }
         if (!logic.holding) palm = null
@@ -185,4 +233,6 @@ class Hands(private val context: Context, private val head: Head, private val on
         nextAt = now + (if (open || logic.holding || touch.pointing) maxOf(20L, (now - t0) / 2) else ((now - t0) * 2).coerceIn(if (unsure) 600L else 130L, 700L)) + rest
         if (rest > 0) Log.i("ClearHands", "open $open in ${now - t0} ms, palm ${palm?.a} ${palm?.y}")
     }
+
+    private companion object { val SKIN = intArrayOf(0, 2, 3, 5, 6, 7, 9, 10, 13, 14, 17) }
 }

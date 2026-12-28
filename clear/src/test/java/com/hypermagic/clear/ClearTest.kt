@@ -213,23 +213,48 @@ class ClearTest {
         repeat(10) { assertEquals(none, t.update(hand(0.08f), 0.2f, 0.1f, 100f)) }
     }
 
-    @Test fun aFingerTouchesLikeOnAScreen() {
-        // the other fingers folded
-        fun finger() = hand(0.08f).also { w -> for (k in listOf(9, 13, 17)) { w[k * 3 + 1] = -0.09f; w[(k + 1) * 3 + 1] = -0.1f; w[(k + 3) * 3 + 1] = -0.08f }; w[9 * 3 + 1] = -0.095f }
-        val spread = finger().also { w -> for (k in listOf(9, 13, 17)) w[(k + 3) * 3 + 1] = -0.17f }
-        assertTrue(AirTouch.pointed(finger())); assertFalse(AirTouch.pointed(spread))
-        val press = AirTouch.Act.PRESS; val t = AirTouch()
-        fun n(times: Int, a: Float, w: FloatArray? = finger(), step: Float = 0f): Int { var c = 0; repeat(times) { if (t.update(w, a + it * step, 0f, 100f) == press) c++ }; return c }
-        assertEquals("passes", 0, n(10, -0.6f, step = 0.06f))
-        assertEquals("stops", 1, n(30, 0.2f)); assertEquals(0.2f, t.a, 0.02f)
-        assertEquals("lost for a moment", 0, n(5, 0f, null) + n(20, 0.2f))
-        assertEquals("the next button", 1, n(20, 0.35f))
-        assertEquals("lifted and back", 1, n(9, 0f, null) + n(20, 0.35f))
-        assertEquals("open hand", 0, AirTouch().let { o -> (0..30).count { o.update(spread, 0f, 0f, 100f) == press } })
-        // after a pinch the same finger does not touch there again
-        val p = AirTouch(); var c = 0
-        for (w in List(2) { finger() } + List(3) { hand(0.02f) } + List(20) { finger() }) if (p.update(w, 0f, 0f, 100f) == press) c++
-        assertEquals(1, c)
+    @Test fun oneStretchedFingerIsNoHandAndNoFist() {
+        val finger = hand(0.08f).also { w -> for (k in listOf(9, 13, 17)) { w[k * 3 + 1] = -0.09f; w[(k + 1) * 3 + 1] = -0.1f; w[(k + 3) * 3 + 1] = -0.08f }; w[9 * 3 + 1] = -0.095f }
+        val spread = finger.clone().also { w -> for (k in listOf(9, 13, 17)) w[(k + 3) * 3 + 1] = -0.17f }
+        assertTrue(AirTouch.pointed(finger)); assertFalse(AirTouch.pointed(spread))
+        photos.forEach { assertEquals(it.first, it.first == "pointing_up", AirTouch.pointed(it.third)) }
+    }
+
+    /** Moves the finger to [y] in [ms] over [key] and gives what came of it. */
+    private fun Touchscreen.go(from: Float, to: Float, ms: Int, key: String?, finger: Boolean = true) =
+        (0 until ms / 33).map { update(finger, 0.2f, from + (to - from) * it * 33 / ms, key, key == "page", 33f) }.filter { it != AirTouch.Act.NONE }
+
+    @Test fun aFingerTapsButtonsLikeOnAScreen() {
+        val press = listOf(AirTouch.Act.PRESS); val none = emptyList<AirTouch.Act>()
+        val t = Touchscreen()
+        assertEquals("rests on a switch", press, t.go(0f, 0f, 4000, "voice"))
+        assertEquals("another button", press, t.go(0f, 0f, 900, "back"))
+        assertEquals("not seen for a moment", none, t.go(0f, 0f, 200, "back", false) + t.go(0f, 0f, 900, "back"))
+        assertEquals("lifted and back", press, t.go(0f, 0f, 400, "back", false) + t.go(0f, 0f, 900, "back"))
+        assertEquals("passes", none, Touchscreen().let { p -> (0..20).map { p.update(true, it * 0.03f, 0f, "b" + it / 5, false, 33f) }.filter { it != AirTouch.Act.NONE } })
+        assertEquals("down goes on", 4, Touchscreen().go(0f, 0f, 3700, "down").size)
+        // a finger that taps up and down on the button, as in the user's recording
+        val d = Touchscreen(); assertEquals("taps", 3, (0..2).sumOf { d.go(0f, 0f, 300, "down").size + d.go(0f, 0.05f, 120, "down").size + d.go(0.05f, 0f, 120, "down").size })
+    }
+
+    @Test fun aFingerSwipesAndTouchesAPage() {
+        val t = Touchscreen(); val none = emptyList<AirTouch.Act>()
+        assertEquals("comes in from below", none, t.go(-0.4f, 0f, 400, "page"))
+        assertEquals("swipe up", listOf(AirTouch.Act.DOWN), t.go(0f, 0f, 200, "page") + t.go(0f, 0.2f, 200, "page"))
+        assertEquals("the way back", none, t.go(0.2f, 0f, 300, "page"))
+        assertEquals("again", listOf(AirTouch.Act.DOWN), t.go(0f, 0f, 200, "page") + t.go(0f, 0.2f, 200, "page"))
+        assertEquals("stays", listOf(AirTouch.Act.PRESS), t.go(0.2f, 0.2f, 4000, "page"))
+        assertEquals("swipe down", listOf(AirTouch.Act.UP), t.go(0.2f, 0f, 200, "page"))
+    }
+
+    @Test fun theFingertipIsFollowedFromAnOldPicture() {
+        // a bright blob with a dark nail over a room with some pattern
+        fun pic(px: ByteArray, x: Int, y: Int) { for (j in 0 until 120) for (i in 0 until 160) { val r = (i - x) * (i - x) + (j - y) * (j - y)
+            px[j * 160 + i] = (if (r < 9) 90 else if (r < 64) 210 else 60 + (i * 7 + j * 13) % 40).toByte() } }
+        val t = TipTrack(); for (k in 0..8) t.picture(160, 120, k.toLong()) { pic(it, 40 + k * 5, 60 - k * 2) }
+        t.found(2, 50f, 56f, 50f, 56f)
+        assertEquals(30f, t.dx, 1f); assertEquals(-12f, t.dy, 1f)
+        assertTrue(t.picture(160, 120, 9) { pic(it, 85, 42) }); assertEquals(35f, t.dx, 1f)
     }
 
     @Test fun aPinchThatMovesScrollsAndDoesNotPress() {

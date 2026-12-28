@@ -41,6 +41,13 @@ class Sheet(val w: Int, val h: Int) {
 
     fun hit(u: Float, v: Float) = buttons.firstOrNull { it.box.contains(u * w, v * h) }
 
+    /** The button there, or the nearest one within [reach]: a finger is no mouse. */
+    fun near(u: Float, v: Float, reach: Float): Button? {
+        val x = u * w; val y = v * h
+        fun d(b: Button) = maxOf(b.box.left - x, x - b.box.right, b.box.top - y, y - b.box.bottom)
+        return buttons.minByOrNull { d(it) }?.takeIf { d(it) <= reach * w }
+    }
+
     /** GL thread. */
     fun texture(): Int {
         val b = next ?: return tex
