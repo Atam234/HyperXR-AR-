@@ -25,6 +25,7 @@ made for phones with about 4 GB of memory, including phones without a real gyros
 - A hand in the picture is left out of the head tracking, so windows do not follow it. After a quick turn, or after leaving
   the app, the room is recognised again (`VisualGyro.robust`).
 - Type mic turns speech into text in the page.
+- Up to five windows around the user (`Desk.kt`). Only the one in use works; the others stop their videos, draw nothing and keep their last picture. A phone with 4 GB keeps three pages loaded, the others load again when they are used.
 - While the camera is on, windows cover at most about 70% of its picture, so the room stays in sight.
 - No assistant, emulators, app patching or installing, Shizuku, notification access or file access.
 

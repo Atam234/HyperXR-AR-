@@ -221,4 +221,20 @@ class ClearTest {
         assertTrue(z.said("zoom off")); assertEquals(1f, z.times, 0f)
         assertEquals(false, z.said("Open YouTube"))
     }
+
+    @Test fun windowsMakeRoomForEachOther() {
+        val at = ArrayList<Float>(); val step = 0.79f
+        repeat(4) { at += Desk.beside(0f, at, step) }
+        at += 0f
+        for (i in at.indices) for (j in 0 until i) assertTrue("$at", kotlin.math.abs(at[i] - at[j]) > 0.75f * step)
+        assertTrue("left first", at[0] < 0 && at[1] > 0)
+        assertEquals(1.6f, Desk.spread(0.8f, 0f, 2f), 1e-4f); assertEquals(-0.4f, Desk.spread(-0.8f, 0f, 0.5f), 1e-4f)
+        assertEquals(listOf(3, 5), Desk.tooMany(listOf(9, 5, 3, 7), 2) { it.toLong() })
+    }
+    @Test fun windowsByVoice() {
+        for (t in listOf("New window", "bagong window", "Magbukas ka ng bagong window", "open another tab")) assertEquals(t, Desk.Said.NEW, Desk.said(t))
+        for (t in listOf("Close this window", "Isara mo ito", "isara mo ang window")) assertEquals(t, Desk.Said.CLOSE, Desk.said(t))
+        for (t in listOf("Close all windows", "Isara mo lahat")) assertEquals(t, Desk.Said.CLOSE_ALL, Desk.said(t))
+        for (t in listOf("Open YouTube", "Search for new songs", "Pindutin mo ang close")) assertEquals(t, null, Desk.said(t))
+    }
 }

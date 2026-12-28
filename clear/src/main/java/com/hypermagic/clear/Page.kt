@@ -45,7 +45,11 @@ class Page(private val a: Activity, private val say: (String) -> Unit, private v
     private var pendingUrl: String? = null
     var w = W; private set
     var h = H; private set
-    val url: String get() = web?.url.orEmpty()
+    /** The address of a page that was unloaded to save memory. */
+    private var parked = ""
+    private var asleep = false
+    val url: String get() = web?.url ?: parked
+    val loaded: Boolean get() = web != null
     val loading: Boolean get() = (web?.progress ?: 100) < 100
 
     fun attach(t: SurfaceTexture) {
@@ -54,7 +58,26 @@ class Page(private val a: Activity, private val say: (String) -> Unit, private v
         display?.surface = surface
         pendingUrl?.let { pendingUrl = null; open(it) }
     }
-    fun detach() { display?.surface = null }
+
+    /** Another window is in use: videos stop, nothing is drawn any more, and the last picture stays in the texture. */
+    fun sleep() {
+        if (asleep) return
+        asleep = true
+        js("[].forEach.call(document.querySelectorAll('video,audio'),function(v){if(!v.paused){v.hxWas=1;v.pause();}})")
+        web?.onPause()
+        root?.postDelayed({ if (asleep) display?.surface = null }, 300)
+    }
+    /** In use again. */
+    fun wake() {
+        if (!asleep) return
+        asleep = false
+        if (web == null) { if (parked.isNotEmpty()) open(parked); return }
+        display?.surface = surface; web?.onResume()
+        js("[].forEach.call(document.querySelectorAll('video,audio'),function(v){if(v.hxWas){v.hxWas=0;v.play();}})")
+    }
+    /** Frees the memory of a sleeping page; it loads again when it is used. */
+    fun unload() { if (web == null) return; val u = url; display?.surface = null; close(); parked = u }
+    fun release() { close(); parked = ""; surface?.release(); surface = null }
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun make(): WebView? {
@@ -108,9 +131,9 @@ class Page(private val a: Activity, private val say: (String) -> Unit, private v
         movieEnd?.onCustomViewHidden(); movieEnd = null
         w = W; h = H; theater(false)
     }
-    private fun reopen(why: String) { val back = url; close(); say(why); if (back.isNotEmpty()) open(back) }
+    private fun reopen(why: String) { if (asleep) return unload(); val back = url; close(); say(why); if (back.isNotEmpty()) open(back) }
 
-    fun open(u: String) { val v = make(); if (v == null) pendingUrl = u else { leaveMovie(); v.loadUrl(u) } }
+    fun open(u: String) { parked = ""; val v = make(); if (v == null) pendingUrl = u else { leaveMovie(); v.loadUrl(u) } }
     /** False when there is nothing to go back to. */
     fun back(): Boolean { if (movie != null) { leaveMovie(); return true }; val v = web ?: return false; if (!v.canGoBack()) return false; v.goBack(); return true }
 

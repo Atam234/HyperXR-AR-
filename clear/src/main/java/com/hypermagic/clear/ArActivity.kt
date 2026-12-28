@@ -57,7 +57,21 @@ class ArActivity : Activity() {
     private var knocks = 0
     private lateinit var gl: GLSurfaceView
     private lateinit var renderer: Renderer
-    private lateinit var page: Page
+    /** One window. [a], [y]: where it was put, away from straight ahead. */
+    private inner class Win(val slot: Int) {
+        val page: Page = Page(this@ArActivity, ::say) { on -> theater = on; bar() }
+        @Volatile var mode = Mode.HOME
+        @Volatile var theater = false
+        val zoom = Zoom()
+        @Volatile var a = 0f; @Volatile var y = 0f
+        var used = 0L; var played = false
+    }
+    @Volatile private var wins: List<Win> = emptyList()
+    /** The window in use: buttons, voice and the keyboard act on it. */
+    @Volatile private lateinit var cur: Win
+    private var pageTextures: List<SurfaceTexture> = emptyList()
+    private val freed = LongArray(Desk.MOST)
+    private val page get() = cur.page
     private lateinit var movie: Movie
     private lateinit var voice: Voice
     private val ui = Handler(Looper.getMainLooper())
@@ -65,11 +79,11 @@ class ArActivity : Activity() {
     private val home = Scene.Item(Sheet(1024, 580)); private val dock = Scene.Item(Sheet(1024, 344)); private val keys = Scene.Item(Sheet(1024, 530))
 
     // written on the UI thread, read while drawing
-    @Volatile private var mode = Mode.HOME
+    private var mode: Mode get() = cur.mode; set(m) { cur.mode = m }
     @Volatile private var typing = false
-    @Volatile private var theater = false
+    private var theater: Boolean get() = cur.theater; set(t) { cur.theater = t }
     @Volatile private var size = 1f
-    private val zoom = Zoom()
+    private val zoom get() = cur.zoom
     @Volatile private var view = 0
     @Volatile private var aspect = 4f / 3f
     @Volatile private var pressed = false
@@ -91,7 +105,7 @@ class ArActivity : Activity() {
         }
         headset = Headset(this, ui, ::tapped)
         headset.learned = TapReader.read(prefs.taps)
-        page = Page(this, ::say) { on -> theater = on; bar() }
+        cur = Win(0); wins = listOf(cur)
         movie = Movie(this, { aspect = movie.aspect; bar() }, ::say)
         scene.items += listOf(home, dock, keys)
         renderer = Renderer(scene, ::frame) { c, p, m -> runOnUiThread { surfaces(c, p, m) } }
@@ -152,8 +166,8 @@ class ArActivity : Activity() {
         }
     }
 
-    private fun surfaces(c: SurfaceTexture, p: SurfaceTexture, m: SurfaceTexture) {
-        cameraTexture = c; page.attach(p); movie.attach(m)
+    private fun surfaces(c: SurfaceTexture, p: List<SurfaceTexture>, m: SurfaceTexture) {
+        cameraTexture = c; pageTextures = p; wins.forEach { it.page.attach(p[it.slot]) }; movie.attach(m)
         if (resumed) { eye.stop(); eye.start(c, view < 2) }
     }
 
@@ -163,7 +177,7 @@ class ArActivity : Activity() {
         val d = if (Build.VERSION.SDK_INT >= 30) display else @Suppress("DEPRECATION") windowManager.defaultDisplay
         head.rotation = d?.rotation ?: 1; scene.turned = head.rotation == 3
         // back after a while: the window waits in its place; only if the room is not recognised does it come to you
-        if (placing.done && head.byCamera && head.frames > 0) { head.lose(); returned = SystemClock.uptimeMillis() } else { placing = Placing(); placeA = 0f; placeY = 0f }
+        if (placing.done && head.byCamera && head.frames > 0) { head.lose(); returned = SystemClock.uptimeMillis() } else { placing = Placing(); ahead() }
         head.start(); gl.onResume(); ui.removeCallbacks(beat); beat.run(); page.resume(); headset.start(); knock.start()
         ui.postDelayed({ if (resumed && headset.connected && note.isEmpty()) say("Headset connected. Tap the headset, or press its button") }, 4000)
         cameraTexture?.let { eye.start(it, view < 2) }
@@ -189,7 +203,7 @@ class ArActivity : Activity() {
     }
     override fun onDestroy() {
         ui.removeCallbacksAndMessages(null)
-        voice.cancel(); movie.close(); page.close(); eye.shutdown(); hands.shutdown(); head.shutdown()
+        voice.cancel(); movie.close(); wins.forEach { it.page.release() }; eye.shutdown(); hands.shutdown(); head.shutdown()
         super.onDestroy()
     }
     override fun onNewIntent(i: Intent) { super.onNewIntent(i); i.data?.let { playVideo(it) }; test(i) }
@@ -232,7 +246,13 @@ class ArActivity : Activity() {
     @Volatile var fps = 0f; private set
 
     // where the window was put, away from straight ahead
-    @Volatile private var placeA = 0f; @Volatile private var placeY = 0f
+    private var placeA: Float get() = cur.a; set(v) { cur.a = v }
+    private var placeY: Float get() = cur.y; set(v) { cur.y = v }
+    /** The window in use comes straight ahead, and the others with it. */
+    private fun ahead() { val c = cur; val a = c.a; val y = c.y; for (w in wins) { w.a = turn(w.a - a); w.y -= y } }
+    /** From one window to the next, and another window that is looked at. */
+    @Volatile private var step = 0f; @Volatile private var beside: Win? = null
+    private val areas = Array(Desk.MOST) { Area() }
     private var held = false; private var gripA = 0f; private var gripY = 0f
     @Volatile private var signAt = 0L; @Volatile private var returned = 0L
 
@@ -252,6 +272,7 @@ class ArActivity : Activity() {
     /** Move, or holding the earphone: the window goes where the user looks until the next press. UI thread. */
     private fun grab() {
         if (!placing.done) return
+        beside?.let { if (it in wins) use(it) }
         movingSince = SystemClock.uptimeMillis(); looked = false; moving = true
         click(); say("Look where you want the window, then press to leave it")
     }
@@ -272,7 +293,7 @@ class ArActivity : Activity() {
     /** The window goes along with the look until the next press. */
     @Volatile private var moving = false; @Volatile private var movingSince = 0L
     private fun turn(a: Float) = atan2(sin(a), cos(a))
-    private fun centre() { placeA = 0f; placeY = 0f; head.recenter() }
+    private fun centre() { ahead(); head.recenter() }
 
     @Volatile private var placing = Placing();
 
@@ -289,18 +310,27 @@ class ArActivity : Activity() {
             if (haveThen) scene.head.conjugate(back).mul(then, r.camTurn).normalize() else r.camTurn.identity()
         }
 
-        val m = mode; val z = 1f / scene.zoom; val big = m == Mode.MOVIE || theater
-        val asp = if (m == Mode.MOVIE) aspect else if (theater) 16f / 9f else if (m == Mode.HOME) 1024f / 580f else 4f / 3f
-        var w = windowWidth(showCamera, big, m == Mode.HOME, size, r.camTanX * scene.zoom, r.camTanY * scene.zoom * 2 * asp); var h = w / asp
-        val tallest = 1.05f * size; if (h > tallest) { w *= tallest / h; h = tallest }
+        val c = cur; val m = c.mode; val z = 1f / scene.zoom; val big = m == Mode.MOVIE || c.theater
         carry(dt)
         scene.solid += ((if (moving || hands.seen && showCamera) 0.7f else 1f) - scene.solid) * (dt * 6f).coerceAtMost(1f)
-        val mid = if (big) 0.06f else 0.12f
-        fun put(a: Area, width: Float, top: Float, bottom: Float) { a.yaw = placeA; a.width = width * z; a.top = top * z + placeY; a.bottom = bottom * z + placeY }
-        put(scene.area, w, mid + h / 2, mid - h / 2); put(home.area, w, mid + h / 2, mid - h / 2)
-        val under = mid - h / 2 - 0.03f
-        for (i in listOf(dock, keys)) put(i.area, 1f, under, under - i.sheet.h / 1024f)
-        scene.window = when (m) { Mode.HOME -> 0; Mode.PAGE -> 1; Mode.MOVIE -> 2 }
+        fun put(a: Area, o: Win, width: Float, top: Float, bottom: Float) { a.yaw = o.a; a.width = width * z; a.top = top * z + o.y; a.bottom = bottom * z + o.y }
+        /** Sets where a window is; returns its lower edge. */
+        fun lay(o: Win, to: Area): Float {
+            val watching = o.mode == Mode.MOVIE || o.theater
+            val asp = if (o.mode == Mode.MOVIE) aspect else if (o.theater) 16f / 9f else if (o.mode == Mode.HOME) 1024f / 580f else 4f / 3f
+            var w = windowWidth(showCamera, watching, o.mode == Mode.HOME, size, r.camTanX * scene.zoom, r.camTanY * scene.zoom * 2 * asp); var h = w / asp
+            val tallest = 1.05f * size; if (h > tallest) { w *= tallest / h; h = tallest }
+            val mid = if (watching) 0.06f else 0.12f
+            put(to, o, w, mid + h / 2, mid - h / 2)
+            return mid - h / 2
+        }
+        val all = wins
+        val wide = max(windowWidth(showCamera, true, false, size, r.camTanX * scene.zoom, 9f), 1f) * z + 0.05f
+        if (step > 0f && abs(wide - step) > 0.02f) { for (o in all) if (o !== c) o.a = Desk.spread(o.a, c.a, wide / step); step = wide } else if (step == 0f) step = wide
+        for (v in scene.views) v.on = false
+        for (o in all) if (o !== c) lay(o, areas[o.slot])
+        val area = areas[c.slot]; val under = lay(c, area) - 0.03f; lay(c, home.area)
+        for (i in listOf(dock, keys)) put(i.area, c, 1f, under, under - i.sheet.h / 1024f)
         home.on = m == Mode.HOME; keys.on = typing; dock.on = !typing
 
         // where the middle of the view points
@@ -308,7 +338,7 @@ class ArActivity : Activity() {
         val a = atan2(dir.x, -dir.z); val y = dir.y / max(hypot(dir.x, dir.z), 0.05f)
         val now = SystemClock.uptimeMillis()
         if (returned > 0 && (!head.searching || now - returned > 4000)) {
-            if (head.searching) { placing = Placing(); placeA = 0f; placeY = 0f }
+            if (head.searching) { placing = Placing(); ahead() }
             returned = 0
         }
         if (!placing.done) {
@@ -322,8 +352,10 @@ class ArActivity : Activity() {
 
         val item = scene.items.firstOrNull { it.on && it.area.contains(a, y) && it.alpha > 0.15f }
         val button = item?.sheet?.hit(item.area.u(a), item.area.v(y))
-        val onWindow = m == Mode.PAGE && item == null && scene.area.contains(a, y)
-        facing = item != null || scene.area.contains(a, y)
+        val onWindow = m == Mode.PAGE && item == null && area.contains(a, y)
+        val other = if (item != null || area.contains(a, y)) null else all.firstOrNull { it !== c && areas[it.slot].contains(a, y) }
+        beside = other
+        facing = item != null || other != null || area.contains(a, y)
         if (moving && !held && placing.done) {
             lastUsed = now
             if (!looked) { looked = true; gripA = turn(placeA - a); gripY = placeY - y }
@@ -333,19 +365,26 @@ class ArActivity : Activity() {
         }
         val going = held || moving
         // the part of the picture that fills the window
-        val inside = !going && m != Mode.HOME && item == null && scene.area.contains(a, y)
-        zoom.look(if (inside) scene.area.u(a) else null, if (inside) scene.area.v(y) else null, dt)
-        val pw = if (m == Mode.PAGE) page.w / Page.FULL_W.toFloat() else 1f; val ph = if (m == Mode.PAGE) page.h / Page.FULL_H.toFloat() else 1f
-        scene.part[0] = zoom.pageU(0f) * pw; scene.part[1] = zoom.pageV(0f) * ph; scene.part[2] = pw / zoom.times; scene.part[3] = ph / zoom.times
+        val inside = !going && m != Mode.HOME && item == null && area.contains(a, y)
+        c.zoom.look(if (inside) area.u(a) else null, if (inside) area.v(y) else null, dt)
+        for (o in all) if (o.mode != Mode.HOME) scene.views[o.slot].let { v ->
+            val isPage = o.mode == Mode.PAGE; val t = o.zoom.times
+            val pw = if (isPage) o.page.w / Page.FULL_W.toFloat() else 1f; val ph = if (isPage) o.page.h / Page.FULL_H.toFloat() else 1f
+            v.part[0] = o.zoom.pageU(0f) * pw; v.part[1] = o.zoom.pageV(0f) * ph; v.part[2] = pw / t; v.part[3] = ph / t
+            areas[o.slot].let { v.area.yaw = it.yaw; v.area.width = it.width; v.area.top = it.top; v.area.bottom = it.bottom }
+            v.stream = if (isPage) o.slot else -1; v.on = true
+        }
+        scene.front = c.slot
         // the button, or the point, that a tap presses
         val hand = hands.seen
-        val inMovie = m == Mode.MOVIE && item == null && scene.area.contains(a, y)
+        val inMovie = m == Mode.MOVIE && item == null && area.contains(a, y)
         if (aimMode != m) { aimMode = m; aim.clear() }
-        aim.update(button?.id ?: if (onWindow) PAGE else if (inMovie) "play" else null, a, y, if (onWindow) 0.03f * z else 0f, hand, dt * 1000)
+        aim.update(button?.id ?: if (onWindow) PAGE else if (inMovie) "play" else if (other != null) "win:${other.slot}" else null, a, y, if (onWindow) 0.03f * z else 0f, hand, dt * 1000)
         val sign = signed; signed = false
         val shown = if (hand || now - signAt < 350) aim.key ?: button?.id else button?.id
         scene.markOn = going
-        if (going) scene.area.let { scene.mark.yaw = it.yaw; scene.mark.width = it.width; scene.mark.top = it.top; scene.mark.bottom = it.bottom }
+        if (going) area.let { scene.mark.yaw = it.yaw; scene.mark.width = it.width; scene.mark.top = it.top; scene.mark.bottom = it.bottom }
+        else if (other != null && button == null) { scene.markOn = true; areas[other.slot].let { scene.mark.yaw = it.yaw; scene.mark.width = it.width; scene.mark.top = it.top; scene.mark.bottom = it.bottom } }
         else if (shown != null) for (i in scene.items) if (i.on) i.sheet.buttons.firstOrNull { it.id == shown }?.let { b ->
             val g = i.area; val s = i.sheet; val th = g.top - g.bottom
             scene.markOn = true
@@ -358,7 +397,7 @@ class ArActivity : Activity() {
         }
         else if (pressed || sign) {
             // the headset's button presses at once what is looked at; a tap, what was looked at just before it
-            val key = if (sign) aim.key ?: button?.id else button?.id ?: if (onWindow) PAGE else if (inMovie) "play" else null
+            val key = if (sign) aim.key ?: button?.id else button?.id ?: if (onWindow) PAGE else if (inMovie) "play" else if (other != null) "win:${other.slot}" else null
             pressed = false; lastUsed = now; signAt = now
             if (key != null) {
                 click()
@@ -395,7 +434,7 @@ class ArActivity : Activity() {
     }
 
     private fun tapPage(a: Float, y: Float) {
-        val u = zoom.pageU(scene.area.u(a)); val v = zoom.pageV(scene.area.v(y))
+        val u = zoom.pageU(areas[cur.slot].u(a)); val v = zoom.pageV(areas[cur.slot].v(y))
         lastUsed = SystemClock.uptimeMillis()
         ui.post { page.tap(u, v); ui.postDelayed({ checkField() }, 700) }
     }
@@ -410,10 +449,13 @@ class ArActivity : Activity() {
         when {
             id.startsWith("web:") -> TILES.firstOrNull { it.id == id }?.let { openPage(it.url) }
             id.startsWith("video:") -> prefs.videos.getOrNull(id.removePrefix("video:").toInt())?.let { playVideo(Uri.parse(it.first)) }
+            id.startsWith("win:") -> wins.firstOrNull { it.slot == id.removePrefix("win:").toInt() }?.let { use(it) }
             id.startsWith("key:") -> page.type(id.removePrefix("key:"))
             else -> when (id) {
                 "home" -> goHome()
                 "loud" -> headset.louder()
+                "new" -> newWindow()
+                "close" -> closeWindow()
                 "back" -> if (!page.back()) goHome()
                 "up" -> page.scroll(false)
                 "down" -> page.scroll(true)
@@ -451,11 +493,55 @@ class ArActivity : Activity() {
         click()
     }
 
-    private fun setView(v: Int) { view = v; eye.show(v < 2); bar() }
-    private fun goHome() { run++; movie.close(); page.pause(); typing = false; mode = Mode.HOME; theater = false; zoom.set(1f); drawHome(); bar() }
+    // ------------------------------------------------------------------ several windows (UI thread)
+    /** Another window comes into use where it is; the one used so far stops and keeps its picture. */
+    private fun use(w: Win) {
+        val o = cur; if (w === o) return
+        run++; typing = false; moving = false; o.used = SystemClock.uptimeMillis()
+        if (o.mode == Mode.MOVIE) { o.played = movie.playing; movie.play(false) }
+        cur = w; w.used = Long.MAX_VALUE
+        if (o.mode == Mode.HOME) drop(o) else o.page.sleep()   // an empty window does not stay
+        w.page.wake(); if (w.mode == Mode.MOVIE && w.played) movie.play(true)
+        // pages take most of the memory: a small phone keeps three, the others load again when used
+        Desk.tooMany(wins.filter { it.page.loaded && it !== w }, if (light) 2 else Desk.MOST) { it.used }.forEach { it.page.unload() }
+        lastUsed = SystemClock.uptimeMillis(); bar()
+        Log.i(TAG, "windows ${wins.joinToString { "${it.slot}${if (it === cur) "*" else ""} ${it.mode} at %.2f".format(it.a) + if (it.page.loaded) " loaded" else "" }}")
+    }
+    private fun drop(w: Win) {
+        wins = wins - w; if (w.mode == Mode.MOVIE) movie.close()
+        w.page.release(); freed[w.slot] = SystemClock.uptimeMillis()
+        gl.queueEvent { renderer.pages[w.slot].let { it.has = false; it.waiting.set(0) } }
+    }
+    private fun newWindow() {
+        if (mode == Mode.HOME) return say("This window is empty. Choose what to open in it")
+        if (wins.size >= Desk.MOST) return say("${Desk.MOST} windows are open. Close one first")
+        val o = cur
+        val w = Win((0 until Desk.MOST).filter { s -> wins.none { it.slot == s } }.minByOrNull { freed[it] }!!)
+        pageTextures.getOrNull(w.slot)?.let { w.page.attach(it) }
+        w.a = o.a; w.y = o.y
+        o.a = Desk.beside(o.a, wins.filter { it !== o }.map { it.a }, if (step > 0f) step else 0.8f)
+        val left = turn(o.a - w.a) < 0
+        wins = wins + w; use(w); drawHome()
+        say("New window. The other one is on the " + if (left) "left" else "right")
+    }
+    private fun closeWindow() {
+        val o = cur; val n = wins.filter { it !== o }.maxByOrNull { it.used } ?: return goHome()
+        // the last one used comes here, so you do not have to look for it
+        n.a = o.a; n.y = o.y; use(n)
+        if (o in wins) drop(o); bar(); say("Closed. Windows open: ${wins.size}")
+    }
+    private fun closeOthers() { wins.filter { it !== cur }.forEach(::drop); bar() }
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        // the phone runs out of memory: better one page that has to load again than an app that is closed
+        if (level == TRIM_MEMORY_RUNNING_LOW || level == TRIM_MEMORY_RUNNING_CRITICAL || level >= TRIM_MEMORY_MODERATE) wins.forEach { if (it !== cur) it.page.unload() }
+    }
 
-    private fun openPage(url: String) { movie.close(); page.resume(); mode = Mode.PAGE; typing = false; zoom.set(1f); page.open(url); bar() }
-    private fun playVideo(u: Uri) { page.pause(); typing = false; aspect = 16f / 9f; mode = Mode.MOVIE; zoom.set(1f); movie.open(u); bar() }
+    private fun setView(v: Int) { view = v; eye.show(v < 2); bar() }
+    private fun goHome() { run++; if (mode == Mode.MOVIE) movie.close(); page.pause(); typing = false; mode = Mode.HOME; theater = false; zoom.set(1f); drawHome(); bar() }
+
+    private fun openPage(url: String) { if (mode == Mode.MOVIE) movie.close(); page.resume(); mode = Mode.PAGE; typing = false; zoom.set(1f); page.open(url); bar() }
+    private fun playVideo(u: Uri) { wins.firstOrNull { it.mode == Mode.MOVIE }?.let { use(it) }; page.pause(); typing = false; aspect = 16f / 9f; mode = Mode.MOVIE; zoom.set(1f); movie.open(u); bar() }
 
     /** A text field took the focus: the keyboard comes by itself. */
     private fun checkField() { if (mode == Mode.PAGE) page.find(JSONObject().put("op", "field")) { if (it?.optBoolean("focused") == true) { typing = true; drawKeys() } } }
@@ -476,9 +562,9 @@ class ArActivity : Activity() {
         if (typing) drawKeys()
         val v = "view" to listOf("Camera on", "Camera dim", "Camera off")[view]
         val cells = when (mode) {
-            Mode.HOME -> listOf("voice" to "Voice", "mic" to "Search mic", v, "move" to "Move", "center" to "Center", "smaller" to "Smaller", "bigger" to "Bigger")
-            Mode.PAGE -> listOf("home" to "Home", "back" to "Back", "up" to "Up", "down" to "Down", "mic" to "Type mic", "keys" to "Keyboard", "voice" to "Voice", v, "move" to "Move", "center" to "Center", "smaller" to "Smaller", "bigger" to "Bigger", "zoom" to zoom.label, "loud" to "Louder")
-            Mode.MOVIE -> listOf("home" to "Home", "less" to "− 10 s", "play" to if (movie.playing) "Pause" else "Play", "more" to "+ 10 s", "voice" to "Voice", v, "move" to "Move", "center" to "Center", "smaller" to "Smaller", "bigger" to "Bigger", "zoom" to zoom.label, "loud" to "Louder")
+            Mode.HOME -> listOf("voice" to "Voice", "mic" to "Search mic", v, "move" to "Move", "center" to "Center", "smaller" to "Smaller", "bigger" to "Bigger") + if (wins.size > 1) listOf("close" to "Close window") else emptyList()
+            Mode.PAGE -> listOf("home" to "Home", "back" to "Back", "up" to "Up", "down" to "Down", "mic" to "Type mic", "keys" to "Keyboard", "voice" to "Voice", v, "move" to "Move", "center" to "Center", "smaller" to "Smaller", "bigger" to "Bigger", "zoom" to zoom.label, "loud" to "Louder", "new" to "New window", "close" to "Close window")
+            Mode.MOVIE -> listOf("home" to "Home", "less" to "− 10 s", "play" to if (movie.playing) "Pause" else "Play", "more" to "+ 10 s", "voice" to "Voice", v, "move" to "Move", "center" to "Center", "smaller" to "Smaller", "bigger" to "Bigger", "zoom" to zoom.label, "loud" to "Louder", "new" to "New window", "close" to "Close window")
         }
         dock.sheet.draw(Sheet.grid(cells, 4, 24f, 60f, 1000f, 324f), note = note, strong = lit())
     }
@@ -568,6 +654,12 @@ class ArActivity : Activity() {
     private fun snapshot() = RuntimeSnapshot(apps = TILES.map { VoiceCommands.Named(it.id, it.name) })
 
     fun command(text: String) {
+        when (Desk.said(text)) {
+            Desk.Said.NEW -> return newWindow()
+            Desk.Said.CLOSE -> return closeWindow()
+            Desk.Said.CLOSE_ALL -> { closeOthers(); goHome(); return say("All windows are closed") }
+            null -> Unit
+        }
         if (mode != Mode.HOME && zoom.said(text)) return say(zoom.label)
         say("“$text”")
         val steps = PageCommands.parse(text, snapshot(), if (mode == Mode.PAGE) page.url else "")
@@ -596,7 +688,8 @@ class ArActivity : Activity() {
                     is VoiceCommand.OpenApp -> { press(c.appId); say("Opening ${c.title}"); return nextPage() }
                     is VoiceCommand.Search -> { openPage(UrlInput.resolve(c.query)); say("Searching for “${c.query}”"); return nextPage() }
                     VoiceCommand.Recenter -> centre()
-                    VoiceCommand.CloseWindows, VoiceCommand.HideWindows, VoiceCommand.Library -> goHome()
+                    VoiceCommand.CloseWindows -> { closeOthers(); goHome() }
+                    VoiceCommand.HideWindows, VoiceCommand.Library -> goHome()
                     is VoiceCommand.Background -> if (c.choice == "camera") setView(0) else if (c.choice == "dim") setView(1) else return say("That is not in this app")
                     else -> return say("That is not in this app")
                 }

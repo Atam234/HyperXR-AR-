@@ -20,11 +20,11 @@ class Scene {
     /** Magnifies everything the same, so the camera picture fills more of the view and windows still stick to the room. */
     var zoom = 1f
     var camera = false; var light = 1f
-    /** 0 none, 1 page, 2 movie. */
-    var window = 0
-    val area = Area()
-    /** The part of the page's or video's picture that fills the window: left, top, width, height, from 0 to 1. */
-    val part = floatArrayOf(0f, 0f, 1f, 1f)
+    /** A window: [stream] is the number of its page, or -1 for the video from the phone. [part]: the part of the picture that fills it: left, top, width, height, from 0 to 1. */
+    class View { @JvmField var on = false; @JvmField var stream = 0; val area = Area(); val part = floatArrayOf(0f, 0f, 1f, 1f) }
+    val views = Array(Desk.MOST) { View() }
+    /** The number of the window in use, drawn over the others. */
+    var front = 0
     /** Pages and videos turn see-through while a hand is up, so you see it. */
     var solid = 1f
     class Item(val sheet: Sheet, val area: Area = Area()) { var alpha = 1f; var on = false }
@@ -40,11 +40,11 @@ class Scene {
  * corners are bent for the lens in the vertex shader, so nothing is drawn small and stretched
  * afterwards: that second pass is what makes phone VR blurry, and what costs the most.
  */
-class Renderer(private val scene: Scene, private val before: (Renderer) -> Unit, private val ready: (camera: SurfaceTexture, page: SurfaceTexture, movie: SurfaceTexture) -> Unit) : GLSurfaceView.Renderer {
+class Renderer(private val scene: Scene, private val before: (Renderer) -> Unit, private val ready: (camera: SurfaceTexture, pages: List<SurfaceTexture>, movie: SurfaceTexture) -> Unit) : GLSurfaceView.Renderer {
     class Stream { var tex = 0; var st: SurfaceTexture? = null; val waiting = java.util.concurrent.atomic.AtomicInteger(); @Volatile var has = false; val m = FloatArray(16); var stamp = 0L }
     /** A new picture of the room is there. */
     @Volatile var onCamera: () -> Unit = {}
-    val camera = Stream(); val page = Stream(); val movie = Stream()
+    val camera = Stream(); val pages = Array(Desk.MOST) { Stream() }; val movie = Stream()
     @Volatile var lens = Lens(0.22f, 0.24f, 42f)
     @Volatile var eyesMm = 63f
     /** Pixels per millimetre of the real screen, and its width in pixels. */
@@ -68,14 +68,14 @@ class Renderer(private val scene: Scene, private val before: (Renderer) -> Unit,
         video = program(VS, VIDEO); sheet = program(VS, SHEET); shape = program(VS, SHAPE)
         buildMesh()
         scene.items.forEach { it.sheet.lost() }
-        for (s in listOf(camera, page, movie)) {
+        for (s in listOf(camera, movie) + pages) {
             val id = IntArray(1); glGenTextures(1, id, 0); s.tex = id[0]; s.has = false; s.waiting.set(0)
             glBindTexture(OES, s.tex)
             glTexParameteri(OES, GL_TEXTURE_MIN_FILTER, GL_LINEAR); glTexParameteri(OES, GL_TEXTURE_MAG_FILTER, GL_LINEAR)
             glTexParameteri(OES, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE); glTexParameteri(OES, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE)
             s.st = SurfaceTexture(s.tex).also { it.setOnFrameAvailableListener { _ -> s.waiting.incrementAndGet(); if (s === camera) onCamera() } }
         }
-        ready(camera.st!!, page.st!!, movie.st!!)
+        ready(camera.st!!, pages.map { it.st!! }, movie.st!!)
     }
 
     override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) { w = width; h = height }
@@ -87,7 +87,7 @@ class Renderer(private val scene: Scene, private val before: (Renderer) -> Unit,
     }
 
     override fun onDrawFrame(gl: GL10?) {
-        latch(camera); latch(page); latch(movie)
+        latch(camera); for (p in pages) latch(p); latch(movie)
         before(this)
         glDisable(GL_DEPTH_TEST); glDisable(GL_CULL_FACE)
         glViewport(0, 0, w, h); glClearColor(0f, 0f, 0f, 1f); glClear(GL_COLOR_BUFFER_BIT)
@@ -112,12 +112,16 @@ class Renderer(private val scene: Scene, private val before: (Renderer) -> Unit,
         }
         glEnable(GL_BLEND); glBlendFuncSeparate(GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE)
         scene.head.conjugate(q)
-        val s = when (scene.window) { 1 -> page; 2 -> movie; else -> null }
-        if (s != null && s.has) {
-            use(video, eye, q, scene.eyeShift); area(scene.area)
-            f("uLight", 1f); f("uAlpha", scene.solid); f("uSoft", 0f); f("uSharp", if (quality == 2) 0.35f else 0f); f("uFine", if (quality >= 1) 1f else 0f); f("uRound", 0.02f / scene.zoom)
+        for (i in 0..scene.views.size) {
+            // the window in use comes last, over the others
+            val front = i == scene.views.size
+            if (!front && i == scene.front) continue
+            val v = scene.views[if (front) scene.front else i]; if (!v.on || !ahead(v.area)) continue
+            val s = if (v.stream < 0) movie else pages[v.stream]; if (!s.has) continue
+            use(video, eye, q, scene.eyeShift); area(v.area)
+            f("uLight", if (front) 1f else 0.7f); f("uAlpha", scene.solid); f("uSoft", 0f); f("uSharp", if (quality == 2) 0.35f else 0f); f("uFine", if (quality >= 1) 1f else 0f); f("uRound", 0.02f / scene.zoom)
             Matrix.multiplyMM(tmp, 0, s.m, 0, FLIP, 0)
-            scene.part.let { Matrix.translateM(tmp, 0, it[0], it[1], 0f); Matrix.scaleM(tmp, 0, it[2], it[3], 1f) }
+            v.part.let { Matrix.translateM(tmp, 0, it[0], it[1], 0f); Matrix.scaleM(tmp, 0, it[2], it[3], 1f) }
             System.arraycopy(tmp, 0, mat, 0, 16); glUniformMatrix4fv(at("uTex"), 1, false, mat, 0)
             draw(OES, s.tex)
         }
@@ -138,6 +142,14 @@ class Renderer(private val scene: Scene, private val before: (Renderer) -> Unit,
             f("uRing", 1f); f("uTurn", scene.progress); f("uShow", scene.cursor)
             glDrawElements(GL_TRIANGLES, count, GL_UNSIGNED_SHORT, 0)
         }
+    }
+
+    private val look = com.hyperxr.math.Vec3()
+    /** Windows beside or behind the user cost nothing. */
+    private fun ahead(a: Area): Boolean {
+        scene.head.rotate(look.set(0f, 0f, -1f), look)
+        val d = a.yaw - kotlin.math.atan2(look.x, -look.z)
+        return kotlin.math.abs(look.y) > 0.8f || kotlin.math.abs(kotlin.math.atan2(kotlin.math.sin(d), kotlin.math.cos(d))) < a.width / 2 + 1.1f
     }
 
     private var now = 0
