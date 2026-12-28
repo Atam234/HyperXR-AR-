@@ -61,6 +61,7 @@ class Eye(private val context: Context, private val head: Head, private val hand
         val id = cm.cameraIdList.firstOrNull { cm.getCameraCharacteristics(it).get(CameraCharacteristics.LENS_FACING) == CameraMetadata.LENS_FACING_BACK }
             ?: run { error = "No back camera"; return }
         val ch = cm.getCameraCharacteristics(id); chars = ch
+        depthSensor = cm.cameraIdList.any { runCatching { CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_DEPTH_OUTPUT in cm.getCameraCharacteristics(it).get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES)!! }.getOrDefault(false) }
         realtime = ch.get(CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE) == CameraMetadata.SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME
         val map = ch.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)!!
         size = pick(map.getOutputSizes(SurfaceTexture::class.java).toList(), if (light) 960 else 1280)
@@ -84,7 +85,7 @@ class Eye(private val context: Context, private val head: Head, private val hand
         texture.setDefaultBufferSize(size.width, size.height)
         surface = Surface(texture)
         reader = ImageReader.newInstance(small.width, small.height, ImageFormat.YUV_420_888, 3).apply {
-            setOnImageAvailableListener({ r -> runCatching { r.acquireLatestImage()?.use { val m = hand(it); hands.near = skin.share > 0.04f && !skin.useless; hands.offer(it, smallTan); if (head.byCamera) track(it, smallTan, m) } } }, handler)
+            setOnImageAvailableListener({ r -> runCatching { r.acquireLatestImage()?.use { val m = hand(it); hands.unsure = skin.useless; hands.near = skin.share > 0.015f; hands.offer(it, smallTan); if (head.byCamera) track(it, smallTan, m) } } }, handler)
         }
         cm.openCamera(id, object : CameraDevice.StateCallback() {
             override fun onOpened(d: CameraDevice) { if (!wanted) { d.close(); return }; device = d; retries = 0; guarded { configure(d) } }
@@ -126,6 +127,9 @@ class Eye(private val context: Context, private val head: Head, private val hand
             if (has(CameraCharacteristics.EDGE_AVAILABLE_EDGE_MODES, CameraMetadata.EDGE_MODE_FAST)) set(CaptureRequest.EDGE_MODE, CameraMetadata.EDGE_MODE_FAST)
         }.build(), null, handler)
     }
+
+    /** The phone offers a camera that measures distance (time of flight). Only told in the report. */
+    @Volatile var depthSensor = false; private set
 
     fun show(on: Boolean) = handler.post { if (shown != on) { shown = on; if (!on) hasPicture = false; guarded { request() } } }.let { }
 

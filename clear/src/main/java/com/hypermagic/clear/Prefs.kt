@@ -10,6 +10,8 @@ class Prefs(c: Context) {
     var eyes: Float get() = p.getFloat("eyes", 63f); set(v) = p.edit().putFloat("eyes", v).apply()
     /** Size of the windows, 1 = normal. */
     var size: Float get() = p.getFloat("size", 1f); set(v) = p.edit().putFloat("size", v.coerceIn(0.7f, 1.4f)).apply()
+    /** The hand in front of the camera points, presses, scrolls and carries; off = it is never looked for. */
+    var hands: Boolean get() = p.getBoolean("hands", true); set(v) = p.edit().putBoolean("hands", v).apply()
     /** What the taps on the earphones do, see [TapReader.learn]. */
     var taps: String get() = p.getString("taps", "")!!; set(v) = p.edit().putString("taps", v).apply()
     var report: String get() = p.getString("report", "")!!; set(v) = p.edit().putString("report", v).apply()

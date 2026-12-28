@@ -42,6 +42,7 @@ class MainActivity : Activity() {
     }
     private var teachButton: Button? = null
     private var account: Button? = null
+    private var handSwitch = {}
     private fun showAccount() { account?.text = if (AccountActivity.signedIn()) "✓ Google account connected" else "Sign in to Google and YouTube" }
     private var step = -1; private var done = ""
     private val shown = arrayOfNulls<String>(STEPS.size)
@@ -71,7 +72,7 @@ class MainActivity : Activity() {
             line("Right hold: move the window", shown[4], Tap.MOVE, if (shown[2] != null) "Any hold moves the window you look at, and types by voice while the keyboard is open" else "Use the Move button")
     }
     override fun onResume() {
-        super.onResume(); headset.start(); tell(); showAccount()
+        super.onResume(); headset.start(); tell(); showAccount(); handSwitch()
         // what happened in the AR view the last time
         report?.text = if (prefs.report.isEmpty()) "" else "Last time in AR\n" + prefs.report
     }
@@ -110,8 +111,14 @@ class MainActivity : Activity() {
         heard = text("", 17f, ACCENT, 18)
         teachButton = button("", false, 10) { teach() }
         report = text("", 13f, DIM, 14)
-        text("Press Start AR and put the phone in the headset.\n\nPRESS: look at a button, then press the button of your Bluetooth headset, or tap the side of the VR headset once with a finger.\n\nEARPHONES: tap twice to scroll down, three times to scroll up. Hold while the keyboard is open to speak and type. Set up left and right to give each side its own job.\n\nMOVE THE WINDOW: look at it and hold the button of your Bluetooth headset. The window goes where you look. Press once and it stays there. The Move button does the same, and so does your open palm in front of the camera.", 15f, DIM, 14)
+        text("Press Start AR and put the phone in the headset.\n\nPRESS: look at a button, then press the button of your Bluetooth headset, or tap the side of the VR headset once with a finger.\n\nEARPHONES: tap twice to scroll down, three times to scroll up. Hold while the keyboard is open to speak and type. Set up left and right to give each side its own job.\n\nMOVE THE WINDOW: look at it and hold the button of your Bluetooth headset. The window goes where you look. Press once and it stays there. The Move button does the same, and so does your open palm in front of the camera while Hand control is on.", 15f, DIM, 14)
 
+        text("Hand control", 18f, top = 28)
+        lateinit var sw: Button
+        fun hands() = if (prefs.hands) "Hand control: on" else "Hand control: off"
+        sw = button(hands(), false, 8) { prefs.hands = !prefs.hands; sw.text = hands() }
+        handSwitch = { sw.text = hands() }
+        text("POINT: hold up a finger in front of the camera, 20 to 60 cm away.\nPRESS: touch thumb and finger together, then open them.\nSCROLL: keep them together and move the hand up or down.\nMOVE A WINDOW: show the open palm, hold it still, then move it.\n\nOff saves work: the app then never looks for a hand.", 15f, DIM, 8)
         text("Headset", 18f, top = 28)
         val now = ViewerCatalog.byId(prefs.viewer) ?: ViewerCatalog.all.first()
         lateinit var pick: Button
@@ -180,7 +187,7 @@ class MainActivity : Activity() {
         const val PICK = 1; const val ASK = 2
         val ACCENT = Color.rgb(77, 208, 200); val CARD = Color.rgb(37, 48, 70); val DIM = Color.rgb(170, 182, 204)
         const val PRIVACY = "HyperMagic Clear has no account, no ads and no tracking, and its makers receive nothing.\n\n" +
-            "Camera: shows your room and follows your head, and your open palm when you carry a window, on the phone itself. Pictures are used at once and never saved or sent.\n\n" +
+            "Camera: shows your room and follows your head, and your hand while Hand control is on, on the phone itself. Pictures are used at once and never saved or sent.\n\n" +
             "Microphone: only after you press Voice, Type mic or Search mic, or hold your earphone for it. Your phone's speech service (usually Google) turns speech into text.\n\n" +
             "Google account: you sign in on Google's own page. The app does not read or keep your password; the sign-in stays in this app's cookies on this phone.\n\n" +
             "Websites: they open in Android's web view and follow their own privacy rules. Cookies stay on this phone; clear the app's data to delete them.\n\n" +

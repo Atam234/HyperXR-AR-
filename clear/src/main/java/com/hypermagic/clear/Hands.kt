@@ -20,13 +20,27 @@ import kotlin.math.atan2
 import kotlin.math.hypot
 
 /**
- * Finds an open palm in the small camera picture, on the phone itself, on its own thread. It works only
+ * Finds the hand in the small camera picture: an open palm, a pointing finger, a pinch ([AirTouch]), on the phone itself, on its own thread. It works only
  * while something with the colour of skin is in sight: the rest of the time it costs nothing.
  */
 class Hands(private val context: Context, private val head: Head, private val onFail: () -> Unit) {
     /** Where an open palm points in the room: direction and height like [Area]. */
     class Palm(val a: Float, val y: Float)
     @Volatile var palm: Palm? = null; private set
+    /** Where a finger points; null = nothing points. */
+    @Volatile var point: Palm? = null; private set
+    /** Thumb and finger are together. */
+    @Volatile var pinched = false; private set
+    /** How far away the hand is (metres), measured by its size; 0 = no hand. */
+    @Volatile var distance = 0f; private set
+    /** The last distance, and how often the hand pressed or scrolled: for the report. */
+    @Volatile var lastDistance = 0f; private set
+    @Volatile var acts = 0; private set
+    /** The hand pressed or scrolled, and where. Called on the thread of the hands. */
+    var onAct: (AirTouch.Act, Palm) -> Unit = { _, _ -> }
+    private val touch = AirTouch()
+    /** The room has the colour of skin: a hand is looked for all the same, but seldom. */
+    @Volatile var unsure = false
     /** A hand is in the picture. */
     @Volatile var seen = false; private set
     /** An open hand on its way to take hold of the window, 0 to 1. */
@@ -76,7 +90,7 @@ class Hands(private val context: Context, private val head: Head, private val on
     }
 
     private fun fail(t: Throwable) { Log.w("ClearHands", t); problem = "hands: $t"; failed = true; clear(); onFail() }
-    private fun clear() { palm = null; grip = 0f; seen = false; head.ignore(null) }
+    private fun clear() { palm = null; grip = 0f; seen = false; touch.reset(); point = null; pinched = false; distance = 0f; head.ignore(null) }
 
     /** The camera stopped: nothing is held any more. */
     fun rest() { handler.post { logic.update(false, 1000f); last = 0L; clear() } }
@@ -128,15 +142,17 @@ class Hands(private val context: Context, private val head: Head, private val on
         costMs += (now - t0 - costMs) * 0.2f
         val dt = if (last == 0L) 0f else (now - last).toFloat().coerceAtMost(600f); last = now
         val asp = h.toFloat() / w
-        var open = false; var x = 0f; var y = 0f
+        var open = false; var x = 0f; var y = 0f; var tip: Palm? = null
         if (p == null) {
-            if (++misses > 2) { seen = false; head.ignore(null) }
+            if (++misses > 2) { seen = false; distance = 0f; head.ignore(null) }
         } else {
             misses = 0
             val xy = FloatArray(42) { if (it % 2 == 0) p[it] else p[it] * asp }
             open = (Signs.palm(world) || name == "Open_Palm") && (logic.holding || side == null || Signs.inside(xy, side == "Right"))
-            val d = at.rotate(Vec3((p[18] - 0.5f) * 2 * tan, (0.5f - p[19]) * 2 * tan * asp, -1f))
-            x = atan2(d.x, -d.z); y = d.y / hypot(d.x, d.z).coerceAtLeast(0.05f)
+            fun ray(i: Int) = at.rotate(Vec3((p[i * 2] - 0.5f) * 2 * tan, (0.5f - p[i * 2 + 1]) * 2 * tan * asp, -1f)).let { Palm(atan2(it.x, -it.z), it.y / hypot(it.x, it.z).coerceAtLeast(0.05f)) }
+            ray(9).let { x = it.a; y = it.y }
+            distance = HandDepth.metres(xy, world, tan); lastDistance = distance
+            if (distance in HandDepth.REACH) tip = ray(8) else open = open && logic.holding
             seen = true
             // the hand moves by itself: the head tracking must not follow it
             head.ignore((0..20).let { i -> floatArrayOf(i.minOf { p[it * 2] } - 0.05f, i.minOf { p[it * 2 + 1] } - 0.05f, i.maxOf { p[it * 2] } + 0.05f, i.maxOf { p[it * 2 + 1] } + 0.05f) })
@@ -144,10 +160,18 @@ class Hands(private val context: Context, private val head: Head, private val on
         looks++; if (p != null) found++
         logic.update(open, dt, x, y)
         grip = logic.grip
+        if (logic.holding || open) { touch.reset(); point = null; pinched = false }
+        else {
+            val act = touch.update(if (tip == null) null else world, tip?.a ?: 0f, tip?.y ?: 0f, dt)
+            pinched = touch.closed
+            val at = if (touch.pointing) Palm(touch.a, touch.y) else null
+            point = at
+            if (act != AirTouch.Act.NONE && at != null) { acts++; Log.i("ClearHands", "$act at %.2f %.2f, %.0f cm".format(at.a, at.y, distance * 100)); onAct(act, at) }
+        }
         if (!logic.holding) palm = null
         else if (open) palm = Palm(x, y)
         // leaves at least as much time to everything else while there is no hand
-        nextAt = now + (if (open || logic.holding) maxOf(30L, now - t0) else maxOf(130L, (now - t0) * 3)) + rest
+        nextAt = now + (if (open || logic.holding || touch.pointing) maxOf(30L, now - t0) else maxOf(if (unsure) 600L else 130L, (now - t0) * 3)) + rest
         if (rest > 0) Log.i("ClearHands", "open $open in ${now - t0} ms, palm ${palm?.a} ${palm?.y}")
     }
 }

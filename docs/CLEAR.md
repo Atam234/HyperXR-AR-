@@ -11,6 +11,10 @@ made for phones with about 4 GB of memory, including phones without a real gyros
 - The camera picture decides how the head turned. The motion sensors only hold the windows still when the picture tells nothing (`StillHold.kt`): a "virtual" gyroscope reports rest in the middle of a turn, and windows held by it stick to the head and jump.
 - The open palm carries the window, whichever way the fingers point (`Hands.kt`, `Signs.kt`, Google's MediaPipe model, Apache 2.0, on the
   phone). Holding the headset's button while looking at the window, or Move, makes it go with the look until the next press. The model runs only while something with the colour of skin is in sight.
+- Hand control (`Touch.kt`) can be switched on and off, on the first screen and in the AR view. A finger points, a pinch presses, a pinch that moves scrolls.
+  The distance of the hand is measured by its size (`HandDepth`), not by a time-of-flight or LiDAR sensor, which most phones do not have; hands out of reach are ignored.
+  Off, no hand is looked for. The code is our own; ideas came from AR-Touch (github.com/erfansn/AR-Touch, Apache 2.0: two fingertips together as a touch, smoothing)
+  and SpatialTouch (github.com/Qharny/spartial_touch, MIT: gesture history and hold times). Both use the same MediaPipe hand model.
 - The same colour (`SkinMask.kt`) keeps the hand out of head tracking: on a bare wall it would be nearly all there is to follow.
 - One drawing for each camera picture, once its own rotation is measured, and shown a fixed time after it was taken (`Pacer.kt`), so steps are even. Phones with 4 GB or less start with a 960x720 camera and without extra samples.
 - Earphones: once press, twice down, three times up, hold for the mic; or taught per side on the first screen (`Taps.kt`), since
@@ -41,7 +45,7 @@ safety form and a review by Google, which can say no.
 
 HyperMagic Clear has no account, no ads and no tracking, and its makers receive nothing.
 
-- **Camera:** shows your room and follows your head, and your open palm when you carry a window, on the phone itself. Pictures are used at once and never saved or sent.
+- **Camera:** shows your room and follows your head, and your hand while Hand control is on, on the phone itself. Pictures are used at once and never saved or sent.
 - **Google account:** optional. Sign-in happens on Google's own page (`AccountActivity.kt`); the app does not read the password. Cookies stay on the phone.
 - **Microphone:** used only after you press Voice, Type mic or Search mic. The phone's own speech service (usually Google's)
   turns speech into text and may send the sound to its servers under its own privacy policy.

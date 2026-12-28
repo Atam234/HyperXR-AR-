@@ -195,6 +195,55 @@ class ClearTest {
         assertFalse(Signs.inside(back, false)); assertTrue(Signs.inside(photos.first { it.first == "thumb_up" }.second, true))
     }
 
+    /** A right hand seen from behind, its finger out and [gap] metres between the tips of thumb and finger. */
+    private fun hand(gap: Float): FloatArray {
+        val w = FloatArray(63); fun p(i: Int, x: Float, y: Float) { w[i * 3] = x; w[i * 3 + 1] = y }
+        p(0, 0f, 0f); p(9, 0f, -0.095f); p(5, -0.025f, -0.09f); p(6, -0.035f, -0.115f); p(7, -0.045f, -0.13f); p(8, -0.05f, -0.14f); p(4, -0.05f - gap, -0.14f)
+        return w
+    }
+
+    @Test fun aPinchPressesWhereTheFingerPointed() {
+        val t = AirTouch(); val none = AirTouch.Act.NONE
+        repeat(5) { assertEquals(none, t.update(hand(0.08f), 0.2f, 0.1f, 100f)) }
+        assertTrue(t.pointing); assertEquals(0.2f, t.a, 0.001f)
+        // the fingertip dips while the fingers close
+        repeat(2) { assertEquals(none, t.update(hand(0.02f), 0.22f, 0.06f, 100f)) }
+        assertTrue(t.closed); assertEquals(0.1f, t.y, 0.001f)
+        assertEquals(AirTouch.Act.PRESS, t.update(hand(0.08f), 0.22f, 0.07f, 100f)); assertEquals(0.1f, t.y, 0.001f)
+        repeat(10) { assertEquals(none, t.update(hand(0.08f), 0.2f, 0.1f, 100f)) }
+    }
+
+    @Test fun aPinchThatMovesScrollsAndDoesNotPress() {
+        for (way in listOf(1, -1)) {
+            val t = AirTouch(); val acts = ArrayList<AirTouch.Act>()
+            repeat(4) { acts += t.update(hand(0.08f), 0f, 0f, 100f) }
+            for (i in 0..9) acts += t.update(hand(0.015f), 0f, way * i * 0.02f, 100f)
+            acts += t.update(hand(0.08f), 0f, way * 0.18f, 100f)
+            assertEquals(listOf(if (way > 0) AirTouch.Act.DOWN else AirTouch.Act.UP), acts.filter { it != AirTouch.Act.NONE })
+        }
+    }
+
+    @Test fun nothingIsPressedByAccident() {
+        fun acts(vararg looks: FloatArray?): Int { val t = AirTouch(); return looks.count { t.update(it, 0f, 0f, 100f) != AirTouch.Act.NONE } }
+        val o = hand(0.08f); val c = hand(0.02f)
+        assertEquals("comes in closed", 0, acts(c, c, c, o, o))
+        assertEquals("leaves while closed", 0, acts(o, o, o, c, c, null, null, null, null, null, o, o))
+        assertEquals("one doubtful look", 0, acts(o, o, o, hand(0.034f), o, o))
+        assertEquals("held for two seconds", 1, acts(o, o, o, *Array(20) { c }, o))
+        assertEquals("one missed look", 1, acts(o, o, o, c, null, c, o))
+        for (n in listOf("fist", "thumb_up")) assertTrue(n, AirTouch.curled(photos.first { it.first == n }.third))
+        photos.first { it.first == "pointing_up" }.third.let { assertFalse(AirTouch.curled(it)); assertTrue(AirTouch.gap(it) > 0.55f) }
+    }
+
+    @Test fun theSizeOfAHandTellsItsDistance() {
+        val world = photos.first { it.first == "pointing_up" }.third; val tan = 0.61f
+        for (z in listOf(0.2f, 0.45f, 0.8f)) {
+            val image = FloatArray(42) { 0.5f + world[it / 2 * 3 + it % 2] / z / (2 * tan) }
+            assertEquals(z, HandDepth.metres(image, world, tan), 0.01f)
+        }
+        assertEquals(0f, HandDepth.metres(FloatArray(42), world, tan), 0f)
+    }
+
     @Test fun thePalmTakesTheWindowOnPurpose() {
         val l = PalmLogic()
         repeat(2) { l.update(true, 100f) }; assertFalse(l.holding); repeat(3) { l.update(true, 100f) }; assertTrue(l.holding)
