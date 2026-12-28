@@ -226,7 +226,7 @@ class ArActivity : Activity() {
         super.onDestroy()
     }
     override fun onNewIntent(i: Intent) { super.onNewIntent(i); i.data?.let { playVideo(it) }; test(i) }
-    private val debuggable get() = applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
+    private val debuggable get() = BuildConfig.TEST
     /** Test builds: adb types what would be said, or presses a button. */
     private fun test(i: Intent) {
         if (!debuggable) return
@@ -331,7 +331,8 @@ class ArActivity : Activity() {
 
         val c = cur; val m = c.mode; val z = 1f / scene.zoom; val big = m == Mode.MOVIE || c.theater
         carry(dt)
-        scene.solid += ((if (moving || hands.seen && showCamera) 0.7f else 1f) - scene.solid) * (dt * 6f).coerceAtMost(1f)
+        scene.hand = if (showCamera) hands.box else null
+        scene.solid += ((if (moving) 0.7f else if (hands.seen && showCamera) 0.85f else 1f) - scene.solid) * (dt * 6f).coerceAtMost(1f)
         fun put(a: Area, o: Win, width: Float, top: Float, bottom: Float) { a.yaw = o.a; a.width = width * z; a.top = top * z + o.y; a.bottom = bottom * z + o.y }
         /** Sets where a window is; returns its lower edge. */
         fun lay(o: Win, to: Area): Float {

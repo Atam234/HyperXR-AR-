@@ -27,6 +27,8 @@ class Hands(private val context: Context, private val head: Head, private val on
     /** Where an open palm points in the room: direction and height like [Area]. */
     class Palm(val a: Float, val y: Float)
     @Volatile var palm: Palm? = null; private set
+    /** Around the hand in the camera picture, see [Scene.hand]. */
+    @Volatile var box: FloatArray? = null; private set
     /** Where a finger points; null = nothing points. */
     @Volatile var point: Palm? = null; private set
     /** Thumb and finger are together. */
@@ -54,7 +56,7 @@ class Hands(private val context: Context, private val head: Head, private val on
     /** Test builds: rest (ms) between looks on the slow emulator; negative = no looks at all. */
     @Volatile var rest = 0L
     /** Whether to look for a hand. */
-    @Volatile var on = false; set(v) { if (field != v) { field = v; if (!v) rest() } }
+    @Volatile var on = false; set(v) { if (field != v) { field = v; if (v) handler.post { try { model() } catch (t: Throwable) { fail(t) } } else rest() } }
     /** Something with the colour of skin is in the picture. */
     @Volatile var near = false
     private var farAt = 0L
@@ -90,7 +92,7 @@ class Hands(private val context: Context, private val head: Head, private val on
     }
 
     private fun fail(t: Throwable) { Log.w("ClearHands", t); problem = "hands: $t"; failed = true; clear(); onFail() }
-    private fun clear() { palm = null; grip = 0f; seen = false; touch.reset(); point = null; pinched = false; distance = 0f; head.ignore(null) }
+    private fun clear() { palm = null; grip = 0f; seen = false; touch.reset(); point = null; pinched = false; distance = 0f; box = null; head.ignore(null) }
 
     /** The camera stopped: nothing is held any more. */
     fun rest() { handler.post { logic.update(false, 1000f); last = 0L; clear() } }
@@ -119,20 +121,23 @@ class Hands(private val context: Context, private val head: Head, private val on
         rgb!!.apply { clear(); put(bytes); rewind() }
     }
 
+    /** Loaded as soon as hands are wanted, so the first one that comes up is seen at once. */
+    private fun model(): GestureRecognizer = marker ?: GestureRecognizer.createFromOptions(context, GestureRecognizer.GestureRecognizerOptions.builder()
+            .setBaseOptions(BaseOptions.builder().setModelAssetPath("models/hand_signs.task").setDelegate(Delegate.CPU).build())
+            .setRunningMode(RunningMode.VIDEO).setNumHands(1).setMinHandDetectionConfidence(0.4f).setMinHandPresenceConfidence(0.4f).setMinTrackingConfidence(0.4f).build()).also { marker = it }
+
     private fun look(w: Int, h: Int, tan: Float) {
         if (failed || !on) return
         val t0 = SystemClock.uptimeMillis()
         points?.let { return read(it.first.takeIf { p -> p.size == 42 }, it.second, w, h, tan, t0) }
-        val m = marker ?: GestureRecognizer.createFromOptions(context, GestureRecognizer.GestureRecognizerOptions.builder()
-            .setBaseOptions(BaseOptions.builder().setModelAssetPath("models/hand_signs.task").setDelegate(Delegate.CPU).build())
-            .setRunningMode(RunningMode.VIDEO).setNumHands(1).setMinHandDetectionConfidence(0.4f).setMinHandPresenceConfidence(0.4f).setMinTrackingConfidence(0.4f).build()).also { marker = it }
+        val m = model(); val t1 = SystemClock.uptimeMillis()
         stamp = maxOf(stamp + 1, t0)
         val image = ByteBufferImageBuilder(rgb!!, w, h, MPImage.IMAGE_FORMAT_RGB).build()
         val r = m.recognizeForVideo(image, stamp)
         image.close()
         val p = r.landmarks().firstOrNull(); val q = r.worldLandmarks().firstOrNull()
         read(if (p == null || q == null) null else FloatArray(42) { if (it % 2 == 0) p[it / 2].x() else p[it / 2].y() },
-            if (q == null) FloatArray(0) else FloatArray(63) { q[it / 3].let { v -> when (it % 3) { 0 -> v.x(); 1 -> v.y(); else -> v.z() } } }, w, h, tan, t0,
+            if (q == null) FloatArray(0) else FloatArray(63) { q[it / 3].let { v -> when (it % 3) { 0 -> v.x(); 1 -> v.y(); else -> v.z() } } }, w, h, tan, t1,
             r.gestures().firstOrNull()?.firstOrNull()?.takeIf { it.score() > 0.45f }?.categoryName(), r.handedness().firstOrNull()?.firstOrNull()?.categoryName())
     }
 
@@ -144,7 +149,7 @@ class Hands(private val context: Context, private val head: Head, private val on
         val asp = h.toFloat() / w
         var open = false; var x = 0f; var y = 0f; var tip: Palm? = null
         if (p == null) {
-            if (++misses > 2) { seen = false; distance = 0f; head.ignore(null) }
+            if (++misses > 2) { seen = false; distance = 0f; box = null; head.ignore(null) }
         } else {
             misses = 0
             val xy = FloatArray(42) { if (it % 2 == 0) p[it] else p[it] * asp }
@@ -154,6 +159,10 @@ class Hands(private val context: Context, private val head: Head, private val on
             distance = HandDepth.metres(xy, world, tan); lastDistance = distance
             if (distance in HandDepth.REACH) tip = ray(8) else open = open && logic.holding
             seen = true
+            // wide enough for the way it moves until the next look
+            val l = (0..20).minOf { p[it * 2] }; val r = (0..20).maxOf { p[it * 2] }; val t = (0..20).minOf { p[it * 2 + 1] }; val b = (0..20).maxOf { p[it * 2 + 1] }
+            val more = maxOf(r - l, (b - t) * asp) * 0.45f
+            box = floatArrayOf((l - more - 0.5f) * 2 * tan, (r + more - 0.5f) * 2 * tan, (0.5f - t + more / asp) * 2 * tan * asp, (0.5f - b - more / asp) * 2 * tan * asp)
             // the hand moves by itself: the head tracking must not follow it
             head.ignore((0..20).let { i -> floatArrayOf(i.minOf { p[it * 2] } - 0.05f, i.minOf { p[it * 2 + 1] } - 0.05f, i.maxOf { p[it * 2] } + 0.05f, i.maxOf { p[it * 2 + 1] } + 0.05f) })
         }
@@ -171,7 +180,7 @@ class Hands(private val context: Context, private val head: Head, private val on
         if (!logic.holding) palm = null
         else if (open) palm = Palm(x, y)
         // leaves at least as much time to everything else while there is no hand
-        nextAt = now + (if (open || logic.holding || touch.pointing) maxOf(30L, now - t0) else maxOf(if (unsure) 600L else 130L, (now - t0) * 3)) + rest
+        nextAt = now + (if (open || logic.holding || touch.pointing) maxOf(30L, now - t0) else ((now - t0) * 2).coerceIn(if (unsure) 600L else 130L, 700L)) + rest
         if (rest > 0) Log.i("ClearHands", "open $open in ${now - t0} ms, palm ${palm?.a} ${palm?.y}")
     }
 }

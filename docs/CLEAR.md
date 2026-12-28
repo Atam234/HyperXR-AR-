@@ -13,6 +13,7 @@ made for phones with about 4 GB of memory, including phones without a real gyros
   phone). Holding the headset's button while looking at the window, or Move, makes it go with the look until the next press. The model runs only while something with the colour of skin is in sight.
 - Hand control (`Touch.kt`) can be switched on and off, on the first screen and in the AR view. A finger points, a pinch presses, a pinch that moves scrolls.
   The distance of the hand is measured by its size (`HandDepth`), not by a time-of-flight or LiDAR sensor, which most phones do not have; hands out of reach are ignored.
+  A pinch held for a moment presses at once. The hand is drawn over the windows, cut out of the camera picture by the colour of skin (`HAND` in `Renderer.kt`).
   Off, no hand is looked for. The code is our own; ideas came from AR-Touch (github.com/erfansn/AR-Touch, Apache 2.0: two fingertips together as a touch, smoothing)
   and SpatialTouch (github.com/Qharny/spartial_touch, MIT: gesture history and hold times). Both use the same MediaPipe hand model.
 - The same colour (`SkinMask.kt`) keeps the hand out of head tracking: on a bare wall it would be nearly all there is to follow.
@@ -32,6 +33,9 @@ made for phones with about 4 GB of memory, including phones without a real gyros
 - Up to five windows around the user (`Desk.kt`). Only the one in use works; the others stop their videos, draw nothing and keep their last picture. A phone with 4 GB keeps three pages loaded, the others load again when they are used.
 - While the camera is on, windows cover at most about 70% of its picture, so the room stays in sight.
 - No assistant, emulators, app patching or installing, Shizuku, notification access or file access.
+
+Test what is shipped: `./gradlew :clear:assembleRelease -PclearX86` is shrunk and optimised exactly like the release, and only adds the emulator's
+processor and the test commands. Up to 1.17.0 the hand model never ran in the release, because shrinking broke a library it logs with, and debug builds did not show it.
 
 Test builds take typed commands: `adb shell am start -n com.hypermagic.clear/.ArActivity --es say "'open youtube'"`.
 

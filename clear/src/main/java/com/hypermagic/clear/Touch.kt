@@ -42,7 +42,7 @@ class AirTouch {
 
     private val fa = OneEuroFilter(1.5f, 6f); private val fy = OneEuroFilter(1.5f, 6f)
     private var open = 0; private var looks = 0; private var least = 1f; private var closedMs = 0f; private var gone = 0f
-    private var openA = 0f; private var openY = 0f; private var from = 0f; private var scrolled = false
+    private var openA = 0f; private var openY = 0f; private var from = 0f; private var scrolled = false; private var pressed = false
 
     fun reset() { pointing = false; closed = false; open = 0; gone = 0f; fa.reset(); fy.reset() }
 
@@ -57,23 +57,27 @@ class AirTouch {
         val gap = gap(world); val x = fa.filter(ra, dtMs / 1000f); val h = fy.filter(ry, dtMs / 1000f)
         if (!closed) {
             pointing = true
-            if (gap >= CLOSE || open < 2) {
+            if (gap >= CLOSE || open < 1) {
                 if (gap > OPEN) { open++; openA = x; openY = h }
                 a = x; y = h
                 return Act.NONE
             }
-            closed = true; looks = 1; least = gap; closedMs = 0f; from = h; scrolled = false
+            closed = true; looks = 1; least = gap; closedMs = 0f; from = h; scrolled = false; pressed = false
             a = openA; y = openY
             return Act.NONE
         }
         if (gap < OPEN) {
             looks++; least = minOf(least, gap); closedMs += dtMs
             val d = h - from
+            // it was lost and found elsewhere, or only passes by
+            if (abs(d) > LEAP || pressed) { scrolled = true; from = h; return Act.NONE }
+            // held where it is: no need to wait until the fingers open
+            if (!scrolled && closedMs >= HELD && looks > 2 && abs(d) < DRAG / 2) { pressed = true; return Act.PRESS }
             if (abs(d) > if (scrolled) AGAIN else DRAG) { scrolled = true; from = h; return if (d > 0) Act.DOWN else Act.UP }
             return Act.NONE
         }
         closed = false; open = 1; openA = x; openY = h
-        val act = if (!scrolled && closedMs < 6000f && (looks > 1 || least < SURE)) Act.PRESS else Act.NONE
+        val act = if (!scrolled && !pressed && (looks > 1 || least < SURE)) Act.PRESS else Act.NONE
         if (act == Act.NONE) { a = x; y = h }
         return act
     }
@@ -81,7 +85,7 @@ class AirTouch {
     companion object {
         // of the length of the palm
         private const val CLOSE = 0.38f; private const val OPEN = 0.55f; private const val SURE = 0.3f
-        private const val DRAG = 0.09f; private const val AGAIN = 0.2f
+        private const val DRAG = 0.09f; private const val LEAP = 0.4f; private const val HELD = 600f; private const val AGAIN = 0.2f
 
         private fun d(w: FloatArray, p: Int, q: Int): Float {
             val x = w[p * 3] - w[q * 3]; val y = w[p * 3 + 1] - w[q * 3 + 1]; val z = w[p * 3 + 2] - w[q * 3 + 2]

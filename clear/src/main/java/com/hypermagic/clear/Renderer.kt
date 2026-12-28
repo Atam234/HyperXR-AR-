@@ -32,6 +32,8 @@ class Scene {
     val mark = Area(); var markOn = false
     var cursorA = 0f; var cursorY = 0f; var cursor = 0f; var progress = 0f
     var turned = false
+    /** Where the hand is in the camera picture, as tangents: left, right, top, bottom. It is drawn over the windows; null = no hand. */
+    @Volatile var hand: FloatArray? = null
     val eyeShift get() = 0.0175f   // half the distance between the eyes over the distance of the windows (1.8 m)
 }
 
@@ -58,14 +60,14 @@ class Renderer(private val scene: Scene, private val before: (Renderer) -> Unit,
 
     private var w = 0; private var h = 0
     private var mesh = 0; private var count = 0
-    private var video = 0; private var sheet = 0; private var shape = 0
+    private var video = 0; private var sheet = 0; private var shape = 0; private var skin = 0
     private val loc = HashMap<Int, HashMap<String, Int>>()
     private val rot = FloatArray(9); private val mat = FloatArray(16); private val tmp = FloatArray(16)
     private val q = Quat(); private val dot = Area()
 
     override fun onSurfaceCreated(gl: GL10?, c: EGLConfig?) {
         loc.clear()
-        video = program(VS, VIDEO); sheet = program(VS, SHEET); shape = program(VS, SHAPE)
+        video = program(VS, VIDEO); sheet = program(VS, SHEET); shape = program(VS, SHAPE); skin = program(VS, HAND)
         buildMesh()
         scene.items.forEach { it.sheet.lost() }
         for (s in listOf(camera, movie) + pages) {
@@ -129,6 +131,19 @@ class Renderer(private val scene: Scene, private val before: (Renderer) -> Unit,
             val t = i.sheet.texture(); if (t == 0) continue
             use(sheet, eye, q, scene.eyeShift); area(i.area); f("uAlpha", i.alpha * (0.4f + 0.6f * scene.solid))
             draw(GL_TEXTURE_2D, t)
+        }
+        val b = scene.hand
+        if (b != null && scene.camera && camera.has) {
+            val l = maxOf(b[0], -camTanX); val r = minOf(b[1], camTanX); val t = minOf(b[2], camTanY); val d = maxOf(b[3], -camTanY)
+            if (r > l && t > d) {
+                use(skin, eye, camTurn, 0f)
+                f("uFlat", 1f); glUniform4f(at("uArea"), (l + r) / 2, r - l, t, d); f("uLight", scene.light)
+                // soft only where the hand's box ends inside the picture
+                glUniform4f(at("uEdge"), if (b[0] > -camTanX) 1f else 0f, if (b[1] < camTanX) 1f else 0f, if (b[2] < camTanY) 1f else 0f, if (b[3] > -camTanY) 1f else 0f)
+                cameraMatrix(); Matrix.translateM(mat, 0, 0.5f + l / (2 * camTanX), 0.5f - t / (2 * camTanY), 0f); Matrix.scaleM(mat, 0, (r - l) / (2 * camTanX), (t - d) / (2 * camTanY), 1f)
+                glUniformMatrix4fv(at("uTex"), 1, false, mat, 0)
+                draw(OES, camera.tex)
+            }
         }
         if (scene.markOn) {
             use(shape, eye, q, scene.eyeShift); area(scene.mark)
@@ -248,7 +263,7 @@ void main() {
     vUv = aUv;
     float y = mix(uArea.z, uArea.w, aUv.y);
     float a = uArea.x + (aUv.x - 0.5) * uArea.y;
-    vec3 p = uFlat > 0.5 ? vec3((aUv.x - 0.5) * uArea.y, y, -1.0) : vec3(sin(a), y, -cos(a));
+    vec3 p = uFlat > 0.5 ? vec3(uArea.x + (aUv.x - 0.5) * uArea.y, y, -1.0) : vec3(sin(a), y, -cos(a));
     vec3 v = uTurnHead * p;
     v.x -= uEye;
     if (v.z > -0.12) { gl_Position = vec4(0.0, 0.0, 2.0, 1.0); return; }
@@ -293,6 +308,27 @@ void main() {
     if (uSoft > 0.0) { vec2 e = smoothstep(vec2(0.0), vec2(uSoft), min(vUv, 1.0 - vUv)); a = e.x * e.y; }
     else a = inside(vUv);
     a *= uAlpha;
+    color = vec4(c * uLight * a, a);
+}"""
+
+        /** The hand from the camera picture, by the colour of skin, so it is in front of the windows and not behind them. */
+        private const val HAND = """#version 300 es
+#extension GL_OES_EGL_image_external_essl3 : require
+precision highp float;
+in vec2 vUv;
+uniform samplerExternalOES uImage;
+uniform mat4 uTex;
+uniform float uLight;
+uniform vec4 uEdge;
+out vec4 color;
+vec3 at(vec2 uv) { return texture(uImage, (uTex * vec4(clamp(uv, 0.001, 0.999), 0.0, 1.0)).xy).rgb; }
+void main() {
+    vec2 dx = dFdx(vUv) * 2.5, dy = dFdy(vUv) * 2.5;
+    vec3 c = at(vUv), m = (c + at(vUv + dx) + at(vUv - dx) + at(vUv + dy) + at(vUv - dy)) * 0.2;
+    float y = dot(m, vec3(0.299, 0.587, 0.114)), cr = 0.713 * (m.r - y), cb = 0.564 * (m.b - y);
+    float a = smoothstep(0.018, 0.04, cr) * smoothstep(0.04, 0.075, cr - cb) * smoothstep(0.08, 0.16, y);
+    vec4 e = mix(vec4(1.0), smoothstep(vec4(0.0), vec4(0.12), vec4(vUv.x, 1.0 - vUv.x, vUv.y, 1.0 - vUv.y)), uEdge);
+    a *= e.x * e.y * e.z * e.w;
     color = vec4(c * uLight * a, a);
 }"""
 

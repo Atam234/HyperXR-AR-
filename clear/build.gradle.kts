@@ -25,8 +25,8 @@ android {
         applicationId = "com.hypermagic.clear"
         minSdk = 26
         targetSdk = 36
-        versionCode = 18
-        versionName = "1.17.0"
+        versionCode = 19
+        versionName = "1.18.0"
     }
 
     signingConfigs {
@@ -39,11 +39,13 @@ android {
         }
     }
 
+    buildFeatures { buildConfig = true }
     buildTypes {
-        debug { ndk { abiFilters += listOf("arm64-v8a", "x86_64") } }
+        debug { buildConfigField("boolean", "TEST", "true"); ndk { abiFilters += listOf("arm64-v8a", "x86_64") } }
         release {
-            // -PclearX86 adds the emulator's kind, to test exactly what is shipped
-            isDebuggable = project.hasProperty("clearX86")
+            // -PclearX86 adds the emulator's kind and the test commands. Never debuggable: a debuggable build is
+            // not optimised, and faults of the shipped one would stay unseen
+            buildConfigField("boolean", "TEST", "${project.hasProperty("clearX86")}")
             ndk { abiFilters += listOf("arm64-v8a") + if (project.hasProperty("clearX86")) listOf("x86_64") else emptyList() }
             isMinifyEnabled = true
             isShrinkResources = true
