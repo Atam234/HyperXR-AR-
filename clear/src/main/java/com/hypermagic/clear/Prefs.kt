@@ -16,6 +16,8 @@ class Prefs(c: Context) {
     var sky: String get() = p.getString("sky", "galaxy")!!; set(v) = p.edit().putString("sky", v).apply()
     /** What the taps on the earphones do, see [TapReader.learn]. */
     var taps: String get() = p.getString("taps", "")!!; set(v) = p.edit().putString("taps", v).apply()
+    /** The apps on Home, see [Phone.home]; null = not chosen yet. */
+    var apps: List<String>? get() = p.getString("apps", null)?.split(' ')?.filter { it.isNotEmpty() }; set(v) = p.edit().putString("apps", v?.joinToString(" ")).apply()
     var report: String get() = p.getString("report", "")!!; set(v) = p.edit().putString("report", v).apply()
     var asked: Boolean get() = p.getBoolean("asked", false); set(v) = p.edit().putBoolean("asked", v).apply()
     /** Videos the user picked: "uri\ttitle", newest first. */

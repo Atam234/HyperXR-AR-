@@ -51,7 +51,19 @@ class MainActivity : Activity() {
             Phone.Step.ALLOW -> "Connect my apps, 3 of 3: allow"
             Phone.Step.READY -> "✓ My apps are connected"
         }
-        appsNote?.text = Phone.APPS.joinToString("   ") { (if (Phone.component(this, it) != null) "✓ " else "✗ ") + it.name } + "\nThe installed apps, with your own accounts, in the AR window."
+        appsNote?.text = "On Home: " + Phone.home(prefs.apps).joinToString(", ") { it.name }.ifEmpty { "none" } + "\nEvery app of this phone opens with your own account, from All my apps in AR."
+    }
+    /** Which apps have a button on Home. */
+    private fun chooseApps() {
+        val l = Phone.all; if (l.isEmpty()) return Phone.load(this) { if (Phone.all.isNotEmpty() && !isDestroyed) chooseApps() }
+        val on = Phone.home(prefs.apps).map { it.id }.filter { id -> l.any { it.id == id } }.toMutableList()
+        val marks = BooleanArray(l.size) { l[it].id in on }
+        AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert).setTitle("Apps on Home, up to ${Phone.MOST}")
+            .setMultiChoiceItems(l.map { it.name }.toTypedArray(), marks) { d, i, yes ->
+                if (!yes) on -= l[i].id
+                else if (on.size < Phone.MOST) on += l[i].id
+                else { marks[i] = false; (d as AlertDialog).listView.setItemChecked(i, false); android.widget.Toast.makeText(this, "${Phone.MOST} are chosen. Take one off first", android.widget.Toast.LENGTH_SHORT).show() }
+            }.setPositiveButton("Save") { _, _ -> prefs.apps = on; showApps() }.setNegativeButton("Cancel", null).show()
     }
     private fun store(pkg: String) {
         try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$pkg"))) }
@@ -66,11 +78,7 @@ class MainActivity : Activity() {
             Phone.Step.START -> ask.setTitle("Start Shizuku").setMessage("Connect to Wi-Fi first.\n\n1. Phone Settings, About phone: tap the Software version (Build number) 7 times.\n2. Open Shizuku. Under “Start via Wireless debugging” press Pairing.\n3. Press Developer options, turn on Wireless debugging, open it, and press “Pair device with pairing code”.\n4. Type the 6 numbers into Shizuku's notification.\n5. Go back to Shizuku and press Start.\n\nPairing is needed once. After the phone restarts, only turn on Wireless debugging and press Start again.")
                 .setPositiveButton("Open Shizuku") { _, _ -> packageManager.getLaunchIntentForPackage(Phone.SHIZUKU)?.let { startActivity(it) } }.setNegativeButton("Cancel", null).show()
             Phone.Step.ALLOW -> Phone.allow { runOnUiThread { showApps() } }
-            Phone.Step.READY -> {
-                val missing = Phone.APPS.filter { Phone.component(this, it) == null }
-                if (missing.isEmpty()) ask.setTitle("Ready").setMessage("Press Start AR, then Gemini, Claude, ChatGPT or TikTok. Sign in to each app on the phone first.").setPositiveButton("Close", null).show()
-                else ask.setTitle("Not installed yet").setItems(missing.map { "Get ${it.name}" }.toTypedArray()) { _, i -> store(missing[i].packages[0]) }.setNegativeButton("Close", null).show()
-            }
+            Phone.Step.READY -> ask.setTitle("Ready").setMessage("Press Start AR, then All my apps, and choose any app. Sign in to it on the phone first.\n\nGames and VR apps that draw for a headset themselves may not work in a window.").setPositiveButton("Close", null).show()
         }
     }
     private fun showAccount() { account?.text = if (AccountActivity.signedIn()) "✓ Google account connected" else "Sign in to Google and YouTube" }
@@ -113,7 +121,7 @@ class MainActivity : Activity() {
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         prefs = Prefs(this)
-        build()
+        build(); Phone.load(this) { showApps() }
     }
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
@@ -128,7 +136,7 @@ class MainActivity : Activity() {
             col.addView(this, LinearLayout.LayoutParams(-1, dp(if (strong) 64 else 52)).apply { topMargin = dp(top) })
         }
         text("HyperMagic Clear", 30f)
-        text("Websites and videos in your room", 16f, DIM, 4)
+        text("Websites, videos and your apps in your room", 16f, DIM, 4)
         button("Start AR", true, 24) { launch(Intent(this, ArActivity::class.java)) }
         button("Play a video from this phone", false) {
             startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("video/*").addCategory(Intent.CATEGORY_OPENABLE), PICK)
@@ -139,6 +147,7 @@ class MainActivity : Activity() {
                 .setPositiveButton("Sign out") { _, _ -> AccountActivity.signOut { runOnUiThread { showAccount() } } }.setNegativeButton("Cancel", null).show()
         }
         apps = button("", false) { connect() }
+        button("Choose the apps on Home", false) { chooseApps() }
         appsNote = text("", 14f, DIM, 6)
         heard = text("", 17f, ACCENT, 18)
         teachButton = button("", false, 10) { teach() }
@@ -223,7 +232,7 @@ class MainActivity : Activity() {
             "Microphone: only after you press Voice, Type mic or Search mic, or hold your earphone for it. Your phone's speech service (usually Google) turns speech into text.\n\n" +
             "Google account: you sign in on Google's own page. The app does not read or keep your password; the sign-in stays in this app's cookies on this phone.\n\n" +
             "Websites: they open in Android's web view and follow their own privacy rules. Cookies stay on this phone; clear the app's data to delete them.\n\n" +
-            "My apps: only after you allow it in Shizuku. This app then opens Gemini, Claude, ChatGPT or TikTok when you ask, shows its picture, and passes on your taps and text. It does not record or send what they show. Take the permission back in Shizuku at any time.\n\n" +
+            "My apps: only after you allow it in Shizuku. This app then opens an app of your phone when you choose it, shows its picture, and passes on your taps and text. It does not record or send what they show. Take the permission back in Shizuku at any time.\n\n" +
             "Videos: only the ones you pick."
     }
 }

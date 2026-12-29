@@ -19,11 +19,11 @@
     <queries>
         <!-- Shown in a window when the user connects them. -->
         <package android:name="moe.shizuku.privileged.api" />
-        <package android:name="com.google.android.apps.bard" />
-        <package android:name="com.anthropic.claude" />
-        <package android:name="com.openai.chatgpt" />
-        <package android:name="com.ss.android.ugc.trill" />
-        <package android:name="com.zhiliaoapp.musically" />
+        <!-- The list of apps to choose from. -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
         <intent>
             <action android:name="android.speech.RecognitionService" />
         </intent>

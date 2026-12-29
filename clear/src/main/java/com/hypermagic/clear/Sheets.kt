@@ -34,7 +34,15 @@ class Sheet(val w: Int, val h: Int) {
         for (x in list) {
             fill.color = if (x.id in strong) Color.rgb(20, 104, 100) else Color.rgb(37, 48, 70)
             c.drawRoundRect(x.box, 20f, 20f, fill)
-            pictures[x.id]?.let { p ->
+            val p = pictures[x.id]
+            if (p != null) {
+                if (p.width == p.height) {
+                    // the picture of an app: whole, above its name
+                    val s = x.box.height() - 62f; val l = x.box.centerX() - s / 2; val t = x.box.top + 12f
+                    c.drawBitmap(p, null, RectF(l, t, l + s, t + s), shade.apply { shader = null })
+                    text.color = Color.WHITE; text.textSize = 27f; c.drawText(cut(x.label, x.box.width() - 12f), x.box.centerX(), x.box.bottom - 16f, text)
+                    continue
+                }
                 // the picture fills the button, the name stands on a dark strip below
                 val r = RectF(x.box).apply { inset(5f, 5f) }; val k = maxOf(r.width() / p.width, r.height() / p.height)
                 shade.shader = BitmapShader(p, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply { setLocalMatrix(Matrix().apply { setScale(k, k); postTranslate(r.centerX() - p.width * k / 2, r.centerY() - p.height * k / 2) }) }

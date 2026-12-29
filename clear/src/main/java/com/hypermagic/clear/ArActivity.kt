@@ -84,6 +84,8 @@ class ArActivity : Activity() {
     private var mode: Mode get() = cur.mode; set(m) { cur.mode = m }
     @Volatile private var typing = false; set(v) { field = v; if (v) choosing = false }
     @Volatile private var choosing = false
+    /** What there is to choose: apps, [appsAt] is the part of the list that is shown; else backgrounds. */
+    private var listing = false; private var appsAt = 0
     private var theater: Boolean get() = cur.theater; set(t) { cur.theater = t }
     @Volatile private var size = 1f
     private val zoom get() = cur.zoom
@@ -131,7 +133,7 @@ class ArActivity : Activity() {
         }
         setContentView(gl)
         gl.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ -> optics(v.width) }
-        drawHome(); bar(); drawKeys()
+        drawHome(); bar(); drawKeys(); Phone.load(this) { drawHome(); if (choosing) drawPlaces() }
         intent.data?.let { playVideo(it) }
         if (debuggable) {
             val given = object : android.content.BroadcastReceiver() {
@@ -509,7 +511,7 @@ class ArActivity : Activity() {
         when {
             id.startsWith("app:") -> openApp(id.removePrefix("app:"))
             // the app itself when it can be shown, else its website
-            id == "web:tiktok" && Phone.step(this) == Phone.Step.READY && Phone.component(this, Phone.APPS.last()) != null -> openApp("tiktok")
+            id == "web:tiktok" && Phone.step(this) == Phone.Step.READY && Phone.component(this, Phone.TIKTOK) != null -> openApp(Phone.TIKTOK.id)
             id.startsWith("web:") -> TILES.firstOrNull { it.id == id }?.let { openPage(it.url) }
             id.startsWith("video:") -> prefs.videos.getOrNull(id.removePrefix("video:").toInt())?.let { playVideo(Uri.parse(it.first)) }
             id.startsWith("win:") -> wins.firstOrNull { it.slot == id.removePrefix("win:").toInt() }?.let { use(it) }
@@ -537,6 +539,8 @@ class ArActivity : Activity() {
                 "zoom" -> { zoom.next(); bar() }
                 "view" -> { setView((view + 1) % 3); if (view == 2) choose() }
                 "sky" -> choose()
+                "apps" -> { typing = false; listing = true; appsAt = 0; choosing = true; drawPlaces() }
+                "before", "after" -> { appsAt += if (id == "after") 1 else -1; drawPlaces() }
                 "camera" -> { choosing = false; setView(0) }
                 "done" -> { choosing = false; bar() }
                 "move" -> grab()
@@ -550,6 +554,7 @@ class ArActivity : Activity() {
 
     /** Down or up: the next video or more of the page; in a full screen video, ten seconds. */
     private fun flick(down: Boolean) {
+        if (choosing && listing) return press(if (down) "after" else "before")
         if (!placing.done || typing || choosing) return
         Log.i(TAG, "flick $down")
         when {
@@ -608,8 +613,17 @@ class ArActivity : Activity() {
     private fun setView(v: Int) { view = v; hands.idle = v == 2; renderer.even = false; eye.show(v < 2); sky.show(if (v == 2) prefs.sky else Sky.NONE); if (v < 2) choosing = false; drawHome(); bar() }
     /** Another place around you; the choice stays open to try the next one. */
     private fun place(id: String) { prefs.sky = id; if (view == 2) { sky.show(id); bar() } else setView(2); if (choosing) drawPlaces() }
-    private fun choose() { if (view != 2) setView(2); typing = false; choosing = true; drawPlaces() }
+    private fun choose() { if (view != 2) setView(2); typing = false; listing = false; choosing = true; drawPlaces() }
+    private fun drawApps() {
+        val pages = Phone.all.chunked(15); appsAt = appsAt.coerceIn(0, maxOf(0, pages.size - 1))
+        val now = pages.getOrElse(appsAt) { emptyList() }
+        places.sheet.draw(Sheet.grid(now.map { "app:${it.id}" to it.name }, 5, 24f, 60f, 1000f, 540f, rows = 3) + Sheet.grid(listOf("before" to "Previous", "after" to "Next", "done" to "Done"), 3, 24f, 554f, 1000f, 620f),
+            note = note.ifEmpty { if (pages.isEmpty()) "Reading your apps…" else "Choose an app, ${appsAt + 1} of ${pages.size}" }, strong = setOf("done"),
+            pictures = now.mapNotNull { a -> Phone.icon(a.id)?.let { "app:${a.id}" to it } }.toMap())
+        Phone.icons(this, now.map { it.id }) { if (choosing && listing) drawApps() }
+    }
     private fun drawPlaces() {
+        if (listing) return drawApps()
         val cells = (Sky.ALL.map { it.id to it.name } + (Sky.NONE to "Black")).map { "sky:${it.first}" to it.second }
         places.sheet.draw(Sheet.grid(cells, 5, 24f, 60f, 1000f, 540f) + Sheet.grid(listOf("camera" to "Camera on", "done" to "Done"), 2, 24f, 554f, 1000f, 620f),
             note = note.ifEmpty { "Choose a background" }, strong = setOf("sky:${prefs.sky}", "done"), pictures = small)
@@ -618,11 +632,11 @@ class ArActivity : Activity() {
 
     private fun openPage(url: String) { if (mode == Mode.MOVIE) movie.close(); page.resume(); mode = Mode.PAGE; typing = false; choosing = false; zoom.set(1f); page.open(url); bar() }
     private fun openApp(id: String) {
-        val x = Phone.APPS.first { it.id == id }
+        val x = Phone.find(id) ?: return
         if (Phone.component(this, x) == null) return say("Install the ${x.name} app on this phone first")
         if (Phone.step(this) != Phone.Step.READY) return say("Go to the first screen of this app and press Connect my apps")
         // an app can be open only once: go to the window that has it
-        wins.firstOrNull { it.mode == Mode.PAGE && it.page.app === x }?.let { if (it !== cur) use(it) else page.resume(); return }
+        wins.firstOrNull { it.mode == Mode.PAGE && it.page.app?.id == x.id }?.let { if (it !== cur) use(it) else page.resume(); return }
         if (mode == Mode.MOVIE) movie.close()
         mode = Mode.PAGE; theater = false; typing = false; choosing = false; zoom.set(1f); page.open(x); bar(); say("Opening ${x.name}")
     }
@@ -639,7 +653,7 @@ class ArActivity : Activity() {
     private val quiet = Runnable { note = ""; bar() }
 
     private fun drawHome() {
-        val cells = TILES.map { it.id to it.name } + APPS + prefs.videos.take(3).mapIndexed { i, v -> "video:$i" to v.second }
+        val cells = TILES.map { it.id to it.name } + Phone.home(prefs.apps).map { a -> "app:${a.id}" to if (TILES.any { it.name == a.name }) "${a.name} app" else a.name } + ("apps" to "All my apps") + prefs.videos.take(3).mapIndexed { i, v -> "video:$i" to v.second }
         home.sheet.draw(Sheet.grid(cells, 3, 40f, 140f, 984f, 545f), "HyperMagic Clear", if (prefs.hands && view < 2) "Point at a button, then tap with the finger, or tap the headset" else "Look at a button and tap the headset with a finger", big = true)
     }
 
@@ -741,7 +755,7 @@ class ArActivity : Activity() {
         }
     }
 
-    private fun snapshot() = RuntimeSnapshot(apps = (TILES.map { it.id to it.name } + APPS).map { VoiceCommands.Named(it.first, it.second) })
+    private fun snapshot() = RuntimeSnapshot(apps = (TILES.map { it.id to it.name } + (Phone.all + Phone.FIRST).map { "app:${it.id}" to it.name }).distinctBy { it.second.lowercase() }.map { VoiceCommands.Named(it.first, it.second) })
 
     fun command(text: String) {
         Regex("""\b(?:hands?|kamay)\b.*\b(on|off)\b|\b(on|off)\b.*\b(?:hands?|kamay)\b""").find(text.lowercase())?.let { return setHands("on" in it.groupValues.drop(1)) }
@@ -837,8 +851,6 @@ class ArActivity : Activity() {
         /** The phone's camera sees less than the headset shows; everything is magnified alike to fill it. */
         const val ZOOM = 1.35f
         val EDIT = setOf(KeyEvent.KEYCODE_DEL, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_SPACE, KeyEvent.KEYCODE_TAB, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN)
-        /** TikTok has a tile already. */
-        val APPS = Phone.APPS.dropLast(1).map { "app:${it.id}" to it.name }
         val TILES = listOf(
             Tile("web:youtube", "YouTube", "https://m.youtube.com"),
             Tile("web:google", "Google", "https://www.google.com"),

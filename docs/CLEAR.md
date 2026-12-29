@@ -48,7 +48,7 @@ safety form and a review by Google, which can say no.
 
 ## Apps of the phone
 
-Gemini, Claude, ChatGPT and TikTok can be shown as installed, with the user's accounts, in an AR window. Android allows
+Any installed app can be shown, with the user's accounts, in an AR window: All my apps lists them, and up to five chosen ones have a button on Home (at first Gemini, Claude and ChatGPT). Android allows
 only its shell to open another app on a virtual screen, so this needs [Shizuku](https://shizuku.rikka.app), which the user installs, starts and
 allows ("Connect my apps" on the first screen). `Shell` runs in Shizuku's process: it opens one app per window on a screen of
 720x960, passes on taps, swipes and typed text, and turns the screen off while another window is in use. It also connects a

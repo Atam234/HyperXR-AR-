@@ -393,7 +393,8 @@ class ClearTest {
 
     @Test fun whatIsSaidCanBeTypedIntoAnApp() {
         assertEquals("Kumusta, ano'ng balita? \"nino\" - ok...", Phone.plain("Kumusta, ano’ng balita? “niño” – ok…"))
-        assertEquals("every app once", Phone.APPS.size, Phone.APPS.map { it.id }.toSet().size)
+        assertEquals("until the user chooses", Phone.FIRST, Phone.home(null)); assertEquals("none chosen", 0, Phone.home(emptyList()).size)
+        assertEquals("removed apps are left out", listOf("Claude"), Phone.home(listOf("gone.app", "com.anthropic.claude")).map { it.name })
         val k = Keyboard.hello(); assertEquals(4376, k.size); assertEquals(11, k[0].toInt()); assertEquals(0x05, k[280].toInt()); assertEquals(0xC0.toByte(), k[280 + k[260] - 1])
     }
 }
