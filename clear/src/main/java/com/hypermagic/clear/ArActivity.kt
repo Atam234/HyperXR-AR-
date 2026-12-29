@@ -133,6 +133,13 @@ class ArActivity : Activity() {
         gl.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ -> optics(v.width) }
         drawHome(); bar(); drawKeys()
         intent.data?.let { playVideo(it) }
+        if (debuggable) {
+            val given = object : android.content.BroadcastReceiver() {
+                override fun onReceive(c: android.content.Context, i: android.content.Intent) { Phone.given = IShell.Stub.asInterface(i.extras?.getBinder("shell")); Log.i(TAG, "shell given") }
+            }
+            val f = android.content.IntentFilter(ShellTry.GIVE); val from = "android.permission.DUMP"
+            registerReceiver(given, f, from, null, RECEIVER_EXPORTED)
+        }
         test(intent)
     }
 
@@ -177,6 +184,7 @@ class ArActivity : Activity() {
         prefs.hands = on; hands.on = on; touchAt = null; met = false; drawHome(); bar()
         say(if (on) "Hands on. Point, then tap with the finger. Swipe to scroll" else "Hands off. Use the headset button")
     }
+    private var beats = 0
     /** Draws by the clock while the camera gives no pictures. */
     private val beat = object : Runnable {
         override fun run() {
@@ -186,6 +194,7 @@ class ArActivity : Activity() {
             if (gl.renderMode != want) gl.renderMode = want
             val cm = hands.distance * 100
             if (!met && placing.done && note.isEmpty() && cm > 0) { met = true; say("Hand at %.0f cm. Point, then tap with the finger".format(cm)) }
+            if (page.app != null && ++beats % 15 == 0) headset.again()
             ui.postDelayed(this, 200)
         }
     }
@@ -241,6 +250,12 @@ class ArActivity : Activity() {
             val (a, b) = if ('|' in s) s.split('|').map { l -> l.trim().split(',').map { it.toFloat() }.toFloatArray() } else listOf(FloatArray(0), FloatArray(0))
             ui.postDelayed({ Log.i(TAG, "window at %.2f %.2f".format(placeA, placeY)); hands.points = a to b }, n * i.getIntExtra("every", 7000).toLong())
         }
+        // "press down@20;tap 0.4 0.8@40;hear Hello@50"
+        i.getStringExtra("plan")?.split(';')?.forEach { p ->
+            val w = p.substringBeforeLast('@').split(' ', limit = 2)
+            ui.postDelayed({ Log.i(TAG, "plan $p"); when (w[0]) { "press" -> press(w[1]); "hear" -> heard(w[1]); "tap" -> w[1].split(' ').let { page.tap(it[0].toFloat(), it[1].toFloat()) } } }, p.substringAfterLast('@').toLong() * 1000)
+        }
+        i.getStringExtra("app")?.let { mode = Mode.PAGE; page.open(Phone.App("test", "Test", it)); bar() }
         i.getStringExtra("hand")?.let { hands.photo = android.graphics.BitmapFactory.decodeFile(it) }
         // "MIC@60;PRESS@120": what the headset sends, and after how many seconds
         i.getStringExtra("taps")?.split(';')?.forEach { p -> ui.postDelayed({ Log.i(TAG, "tap $p, window at %.2f %.2f".format(placeA, placeY)); tapped(Tap.valueOf(p.substringBefore('@'))) }, p.substringAfter('@').toLong() * 1000) }
@@ -342,9 +357,9 @@ class ArActivity : Activity() {
         /** Sets where a window is; returns its lower edge. */
         fun lay(o: Win, to: Area): Float {
             val watching = o.mode == Mode.MOVIE || o.theater
-            val asp = if (o.mode == Mode.MOVIE) aspect else if (o.theater) 16f / 9f else if (o.mode == Mode.HOME) 1024f / 580f else 4f / 3f
+            val asp = if (o.mode == Mode.MOVIE) aspect else if (o.theater) 16f / 9f else if (o.mode == Mode.HOME) 1024f / 580f else o.page.w / o.page.h.toFloat()
             var w = windowWidth(showCamera, watching, o.mode == Mode.HOME, size, r.camTanX * scene.zoom, r.camTanY * scene.zoom * 2 * asp); var h = w / asp
-            val tallest = 1.05f * size; if (h > tallest) { w *= tallest / h; h = tallest }
+            val tallest = (if (o.mode == Mode.PAGE && o.page.app != null) 0.88f else 1.05f) * size; if (h > tallest) { w *= tallest / h; h = tallest }
             val mid = if (watching) 0.06f else 0.12f
             put(to, o, w, mid + h / 2, mid - h / 2)
             return mid - h / 2
@@ -403,7 +418,7 @@ class ArActivity : Activity() {
         c.zoom.look(if (inside) area.u(lookA) else null, if (inside) area.v(lookY) else null, dt)
         for (o in all) if (o.mode != Mode.HOME) scene.views[o.slot].let { v ->
             val isPage = o.mode == Mode.PAGE; val t = o.zoom.times
-            val pw = if (isPage) o.page.w / Page.FULL_W.toFloat() else 1f; val ph = if (isPage) o.page.h / Page.FULL_H.toFloat() else 1f
+            val pw = if (isPage) o.page.w / o.page.fullW.toFloat() else 1f; val ph = if (isPage) o.page.h / o.page.fullH.toFloat() else 1f
             v.part[0] = o.zoom.pageU(0f) * pw; v.part[1] = o.zoom.pageV(0f) * ph; v.part[2] = pw / t; v.part[3] = ph / t
             areas[o.slot].let { v.area.yaw = it.yaw; v.area.width = it.width; v.area.top = it.top; v.area.bottom = it.bottom }
             v.stream = if (isPage) o.slot else -1; v.on = true
@@ -492,6 +507,9 @@ class ArActivity : Activity() {
     private fun press(id: String) {
         Log.i(TAG, "press $id")
         when {
+            id.startsWith("app:") -> openApp(id.removePrefix("app:"))
+            // the app itself when it can be shown, else its website
+            id == "web:tiktok" && Phone.step(this) == Phone.Step.READY && Phone.component(this, Phone.APPS.last()) != null -> openApp("tiktok")
             id.startsWith("web:") -> TILES.firstOrNull { it.id == id }?.let { openPage(it.url) }
             id.startsWith("video:") -> prefs.videos.getOrNull(id.removePrefix("video:").toInt())?.let { playVideo(Uri.parse(it.first)) }
             id.startsWith("win:") -> wins.firstOrNull { it.slot == id.removePrefix("win:").toInt() }?.let { use(it) }
@@ -599,6 +617,15 @@ class ArActivity : Activity() {
     private fun goHome() { run++; if (mode == Mode.MOVIE) movie.close(); page.pause(); typing = false; choosing = false; mode = Mode.HOME; theater = false; zoom.set(1f); drawHome(); bar() }
 
     private fun openPage(url: String) { if (mode == Mode.MOVIE) movie.close(); page.resume(); mode = Mode.PAGE; typing = false; choosing = false; zoom.set(1f); page.open(url); bar() }
+    private fun openApp(id: String) {
+        val x = Phone.APPS.first { it.id == id }
+        if (Phone.component(this, x) == null) return say("Install the ${x.name} app on this phone first")
+        if (Phone.step(this) != Phone.Step.READY) return say("Go to the first screen of this app and press Connect my apps")
+        // an app can be open only once: go to the window that has it
+        wins.firstOrNull { it.mode == Mode.PAGE && it.page.app === x }?.let { if (it !== cur) use(it) else page.resume(); return }
+        if (mode == Mode.MOVIE) movie.close()
+        mode = Mode.PAGE; theater = false; typing = false; choosing = false; zoom.set(1f); page.open(x); bar(); say("Opening ${x.name}")
+    }
     private fun playVideo(u: Uri) { wins.firstOrNull { it.mode == Mode.MOVIE }?.let { use(it) }; page.pause(); typing = false; aspect = 16f / 9f; mode = Mode.MOVIE; zoom.set(1f); movie.open(u); bar() }
 
     /** A text field took the focus: the keyboard comes by itself. */
@@ -612,7 +639,7 @@ class ArActivity : Activity() {
     private val quiet = Runnable { note = ""; bar() }
 
     private fun drawHome() {
-        val cells = TILES.map { it.id to it.name } + prefs.videos.take(3).mapIndexed { i, v -> "video:$i" to v.second }
+        val cells = TILES.map { it.id to it.name } + APPS + prefs.videos.take(3).mapIndexed { i, v -> "video:$i" to v.second }
         home.sheet.draw(Sheet.grid(cells, 3, 40f, 140f, 984f, 545f), "HyperMagic Clear", if (prefs.hands && view < 2) "Point at a button, then tap with the finger, or tap the headset" else "Look at a button and tap the headset with a finger", big = true)
     }
 
@@ -694,6 +721,8 @@ class ArActivity : Activity() {
 
     /** Runs [then] once a text field of the page has the focus, tapping the best one if none has. */
     private fun focusField(id: Int, until: Long, then: () -> Unit) {
+        // in an app the text goes where the cursor is
+        if (page.app != null) return then()
         look(JSONObject().put("op", "field"), id, until) { r ->
             if (r == null) return@look say("There is no text field on this page")
             if (r.optBoolean("focused")) return@look then()
@@ -712,7 +741,7 @@ class ArActivity : Activity() {
         }
     }
 
-    private fun snapshot() = RuntimeSnapshot(apps = TILES.map { VoiceCommands.Named(it.id, it.name) })
+    private fun snapshot() = RuntimeSnapshot(apps = (TILES.map { it.id to it.name } + APPS).map { VoiceCommands.Named(it.first, it.second) })
 
     fun command(text: String) {
         Regex("""\b(?:hands?|kamay)\b.*\b(on|off)\b|\b(on|off)\b.*\b(?:hands?|kamay)\b""").find(text.lowercase())?.let { return setHands("on" in it.groupValues.drop(1)) }
@@ -808,6 +837,8 @@ class ArActivity : Activity() {
         /** The phone's camera sees less than the headset shows; everything is magnified alike to fill it. */
         const val ZOOM = 1.35f
         val EDIT = setOf(KeyEvent.KEYCODE_DEL, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_SPACE, KeyEvent.KEYCODE_TAB, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN)
+        /** TikTok has a tile already. */
+        val APPS = Phone.APPS.dropLast(1).map { "app:${it.id}" to it.name }
         val TILES = listOf(
             Tile("web:youtube", "YouTube", "https://m.youtube.com"),
             Tile("web:google", "Google", "https://www.google.com"),

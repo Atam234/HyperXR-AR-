@@ -63,6 +63,9 @@ class Headset(private val context: Context, private val ui: Handler, private val
         } catch (t: Throwable) { Log.w("ClearHeadset", t) }
     }
 
+    /** The buttons go to the app that began to sound last: beside an app with sound, this one begins again. Does not stop the other. */
+    fun again() { runCatching { silence?.run { pause(); play() } } }
+
     private val focus = AudioManager.OnAudioFocusChangeListener { }
 
     // Many earphones send no key at all, but change the volume. Louder is a press, and the volume goes back.

@@ -43,6 +43,36 @@ class MainActivity : Activity() {
     private var teachButton: Button? = null
     private var account: Button? = null
     private var handSwitch = {}
+    private var apps: Button? = null; private var appsNote: TextView? = null
+    private fun showApps() {
+        apps?.text = when (Phone.step(this)) {
+            Phone.Step.INSTALL -> "Connect my apps, 1 of 3: get Shizuku"
+            Phone.Step.START -> "Connect my apps, 2 of 3: start Shizuku"
+            Phone.Step.ALLOW -> "Connect my apps, 3 of 3: allow"
+            Phone.Step.READY -> "✓ My apps are connected"
+        }
+        appsNote?.text = Phone.APPS.joinToString("   ") { (if (Phone.component(this, it) != null) "✓ " else "✗ ") + it.name } + "\nThe installed apps, with your own accounts, in the AR window."
+    }
+    private fun store(pkg: String) {
+        try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$pkg"))) }
+        catch (_: android.content.ActivityNotFoundException) { runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=$pkg"))) } }
+    }
+    /** One button that always does the next step. */
+    private fun connect() {
+        val ask = AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+        when (Phone.step(this)) {
+            Phone.Step.INSTALL -> ask.setTitle("Get Shizuku").setMessage("Android does not let an app show other apps in its windows. The free app Shizuku can allow it. Install it, then come back here.\n\nWhile it is allowed, HyperMagic Clear can open your apps and tap and type in them, only when you ask for it.")
+                .setPositiveButton("Get it") { _, _ -> store(Phone.SHIZUKU) }.setNegativeButton("Cancel", null).show()
+            Phone.Step.START -> ask.setTitle("Start Shizuku").setMessage("Connect to Wi-Fi first.\n\n1. Phone Settings, About phone: tap the Software version (Build number) 7 times.\n2. Open Shizuku. Under “Start via Wireless debugging” press Pairing.\n3. Press Developer options, turn on Wireless debugging, open it, and press “Pair device with pairing code”.\n4. Type the 6 numbers into Shizuku's notification.\n5. Go back to Shizuku and press Start.\n\nPairing is needed once. After the phone restarts, only turn on Wireless debugging and press Start again.")
+                .setPositiveButton("Open Shizuku") { _, _ -> packageManager.getLaunchIntentForPackage(Phone.SHIZUKU)?.let { startActivity(it) } }.setNegativeButton("Cancel", null).show()
+            Phone.Step.ALLOW -> Phone.allow { runOnUiThread { showApps() } }
+            Phone.Step.READY -> {
+                val missing = Phone.APPS.filter { Phone.component(this, it) == null }
+                if (missing.isEmpty()) ask.setTitle("Ready").setMessage("Press Start AR, then Gemini, Claude, ChatGPT or TikTok. Sign in to each app on the phone first.").setPositiveButton("Close", null).show()
+                else ask.setTitle("Not installed yet").setItems(missing.map { "Get ${it.name}" }.toTypedArray()) { _, i -> store(missing[i].packages[0]) }.setNegativeButton("Close", null).show()
+            }
+        }
+    }
     private fun showAccount() { account?.text = if (AccountActivity.signedIn()) "✓ Google account connected" else "Sign in to Google and YouTube" }
     private var step = -1; private var done = ""
     private val shown = arrayOfNulls<String>(STEPS.size)
@@ -72,7 +102,7 @@ class MainActivity : Activity() {
             line("Right hold: move the window", shown[4], Tap.MOVE, if (shown[2] != null) "Any hold moves the window you look at, and types by voice while the keyboard is open" else "Use the Move button")
     }
     override fun onResume() {
-        super.onResume(); headset.start(); tell(); showAccount(); handSwitch()
+        super.onResume(); headset.start(); tell(); showAccount(); showApps(); handSwitch()
         // what happened in the AR view the last time
         report?.text = if (prefs.report.isEmpty()) "" else "Last time in AR\n" + prefs.report
     }
@@ -108,6 +138,8 @@ class MainActivity : Activity() {
             else AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert).setTitle("Sign out?").setMessage("This signs you out of Google and of every other website in this app.")
                 .setPositiveButton("Sign out") { _, _ -> AccountActivity.signOut { runOnUiThread { showAccount() } } }.setNegativeButton("Cancel", null).show()
         }
+        apps = button("", false) { connect() }
+        appsNote = text("", 14f, DIM, 6)
         heard = text("", 17f, ACCENT, 18)
         teachButton = button("", false, 10) { teach() }
         report = text("", 13f, DIM, 14)
@@ -191,6 +223,7 @@ class MainActivity : Activity() {
             "Microphone: only after you press Voice, Type mic or Search mic, or hold your earphone for it. Your phone's speech service (usually Google) turns speech into text.\n\n" +
             "Google account: you sign in on Google's own page. The app does not read or keep your password; the sign-in stays in this app's cookies on this phone.\n\n" +
             "Websites: they open in Android's web view and follow their own privacy rules. Cookies stay on this phone; clear the app's data to delete them.\n\n" +
+            "My apps: only after you allow it in Shizuku. This app then opens Gemini, Claude, ChatGPT or TikTok when you ask, shows its picture, and passes on your taps and text. It does not record or send what they show. Take the permission back in Shizuku at any time.\n\n" +
             "Videos: only the ones you pick."
     }
 }

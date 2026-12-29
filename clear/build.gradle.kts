@@ -25,8 +25,8 @@ android {
         applicationId = "com.hypermagic.clear"
         minSdk = 26
         targetSdk = 36
-        versionCode = 25
-        versionName = "1.23.1"
+        versionCode = 26
+        versionName = "1.24.0"
     }
 
     signingConfigs {
@@ -39,7 +39,7 @@ android {
         }
     }
 
-    buildFeatures { buildConfig = true }
+    buildFeatures { buildConfig = true; aidl = true }
     buildTypes {
         debug { buildConfigField("boolean", "TEST", "true"); ndk { abiFilters += listOf("arm64-v8a", "x86_64") } }
         release {
@@ -50,6 +50,7 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            if (project.hasProperty("clearX86")) proguardFiles("proguard-test.pro")
             signingConfig = signingConfigs.getByName("release")
         }
     }
@@ -90,6 +91,8 @@ kotlin { compilerOptions { jvmTarget.set(JvmTarget.JVM_17) } }
 
 dependencies {
     implementation(project(":core"))
+    implementation(libs.shizuku.api)
+    implementation(libs.shizuku.provider)
     implementation(libs.mediapipe.tasks.vision)
     testImplementation(libs.junit)
 }

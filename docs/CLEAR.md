@@ -32,7 +32,7 @@ made for phones with about 4 GB of memory, including phones without a real gyros
 - Type mic turns speech into text in the page.
 - Up to five windows around the user (`Desk.kt`). Only the one in use works; the others stop their videos, draw nothing and keep their last picture. A phone with 4 GB keeps three pages loaded, the others load again when they are used.
 - While the camera is on, windows cover at most about 70% of its picture, so the room stays in sight.
-- No assistant, emulators, app patching or installing, Shizuku, notification access or file access.
+- No assistant, emulators, app patching or installing, notification access or file access.
 
 Test what is shipped: `./gradlew :clear:assembleRelease -PclearX86` is shrunk and optimised exactly like the release, and only adds the emulator's
 processor and the test commands. Up to 1.17.0 the hand model never ran in the release, because shrinking broke a library it logs with, and debug builds did not show it.
@@ -41,10 +41,19 @@ Test builds take typed commands: `adb shell am start -n com.hypermagic.clear/.Ar
 
 ## For Google Play
 
-The app targets API 36 and asks for three permissions: camera, microphone and internet. Publishing
+The app targets API 36 and asks for three permissions: camera, microphone and internet (and Shizuku's own, used only after "Connect my apps"). Publishing
 still needs a developer account, a private signing key (see `clear/build.gradle.kts`), the Data
 safety form and a review by Google, which can say no.
 
+
+## Apps of the phone
+
+Gemini, Claude, ChatGPT and TikTok can be shown as installed, with the user's accounts, in an AR window. Android allows
+only its shell to open another app on a virtual screen, so this needs [Shizuku](https://shizuku.rikka.app), which the user installs, starts and
+allows ("Connect my apps" on the first screen). `Shell` runs in Shizuku's process: it opens one app per window on a screen of
+720x960, passes on taps, swipes and typed text, and turns the screen off while another window is in use. It also connects a
+keyboard that never types (`/dev/uhid`), so that Android does not draw its own over the AR view. Without Shizuku everything else works as before.
+To test without Shizuku: a `-PclearX86` build on Android 11 and `ShellTry`, started with `app_process` as the shell.
 
 ## Backgrounds
 

@@ -390,4 +390,10 @@ class ClearTest {
         println("uneven: before %.2f, now %.2f degrees a step; behind at most %.1f".format(a / n, b / n, late))
         assertTrue("${b / n} of ${a / n}", b < a * 0.25); assertTrue("$late", late < speed * 0.085)
     }
+
+    @Test fun whatIsSaidCanBeTypedIntoAnApp() {
+        assertEquals("Kumusta, ano'ng balita? \"nino\" - ok...", Phone.plain("Kumusta, ano’ng balita? “niño” – ok…"))
+        assertEquals("every app once", Phone.APPS.size, Phone.APPS.map { it.id }.toSet().size)
+        val k = Keyboard.hello(); assertEquals(4376, k.size); assertEquals(11, k[0].toInt()); assertEquals(0x05, k[280].toInt()); assertEquals(0xC0.toByte(), k[280 + k[260] - 1])
+    }
 }
