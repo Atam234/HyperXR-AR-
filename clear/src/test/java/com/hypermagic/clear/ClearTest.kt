@@ -357,4 +357,13 @@ class ClearTest {
         assertEquals("tangent of the wrist", 0.24f, o[4], 1e-4f); assertEquals(-0.21f, o[5], 1e-4f)
         assertTrue("the arm", o[1] > 0.24f + 0.12f * Matte.ARM)
     }
+
+    @Test fun aBackgroundIsAskedForInWords() {
+        assertEquals("galaxy", Sky.said("Change the background to galaxy")); assertEquals("galaxy", Sky.said("Palitan mo ang background ng universe"))
+        assertEquals("sunset", Sky.said("ilagay mo ang background sa dagat")); assertEquals(Sky.NONE, Sky.said("black background"))
+        assertEquals("choose", "", Sky.said("change background"))
+        assertEquals("no place", null, Sky.said("Buksan mo ang YouTube")); assertEquals(null, Sky.said("search for galaxy"))
+        assertEquals("every place once", Sky.ALL.size, Sky.ALL.map { it.id }.toSet().size)
+        val words = Sky.ALL.flatMap { it.words.toList() }; assertEquals("a word means one place", words.size, words.toSet().size)
+    }
 }

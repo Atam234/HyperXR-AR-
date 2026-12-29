@@ -1,10 +1,13 @@
 package com.hypermagic.clear
 
 import android.graphics.Bitmap
+import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.RectF
+import android.graphics.Shader
 import android.graphics.Typeface
 import android.opengl.GLES30.*
 import android.opengl.GLUtils
@@ -20,7 +23,7 @@ class Sheet(val w: Int, val h: Int) {
     @Volatile private var next: Bitmap? = null
     private var tex = 0
 
-    fun draw(list: List<Button>, title: String = "", note: String = "", big: Boolean = false, strong: Set<String> = emptySet()) {
+    fun draw(list: List<Button>, title: String = "", note: String = "", big: Boolean = false, strong: Set<String> = emptySet(), pictures: Map<String, Bitmap> = emptyMap()) {
         val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888); val c = Canvas(b)
         fill.color = Color.argb(235, 14, 20, 32)
         c.drawRoundRect(1f, 1f, w - 1f, h - 1f, 34f, 34f, fill)
@@ -31,6 +34,15 @@ class Sheet(val w: Int, val h: Int) {
         for (x in list) {
             fill.color = if (x.id in strong) Color.rgb(20, 104, 100) else Color.rgb(37, 48, 70)
             c.drawRoundRect(x.box, 20f, 20f, fill)
+            pictures[x.id]?.let { p ->
+                // the picture fills the button, the name stands on a dark strip below
+                val r = RectF(x.box).apply { inset(5f, 5f) }; val k = maxOf(r.width() / p.width, r.height() / p.height)
+                shade.shader = BitmapShader(p, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply { setLocalMatrix(Matrix().apply { setScale(k, k); postTranslate(r.centerX() - p.width * k / 2, r.centerY() - p.height * k / 2) }) }
+                c.drawRoundRect(r, 16f, 16f, shade)
+                fill.color = Color.argb(170, 8, 12, 20); c.drawRect(r.left, r.bottom - 38f, r.right, r.bottom - 6f, fill)
+                text.color = Color.WHITE; text.textSize = 27f; c.drawText(cut(x.label, r.width() - 12f), r.centerX(), r.bottom - 13f, text)
+                continue
+            }
             text.color = Color.WHITE; text.textSize = if (big) 38f else 34f
             text.measureText(x.label).let { if (it > x.box.width() - 16f) text.textSize = maxOf(26f, text.textSize * (x.box.width() - 16f) / it) }
             c.drawText(cut(x.label, x.box.width() - 16f), x.box.centerX(), x.box.centerY() - (text.ascent() + text.descent()) / 2, text)
@@ -64,6 +76,7 @@ class Sheet(val w: Int, val h: Int) {
 
     companion object {
         private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val shade = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
         private val text = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL) }
 
         /** [cells] in rows of [cols], filling the box. */

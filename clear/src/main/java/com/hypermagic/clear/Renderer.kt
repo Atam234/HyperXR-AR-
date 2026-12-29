@@ -43,7 +43,7 @@ class Scene {
  * corners are bent for the lens in the vertex shader, so nothing is drawn small and stretched
  * afterwards: that second pass is what makes phone VR blurry, and what costs the most.
  */
-class Renderer(private val scene: Scene, private val before: (Renderer) -> Unit, private val ready: (camera: SurfaceTexture, pages: List<SurfaceTexture>, movie: SurfaceTexture) -> Unit) : GLSurfaceView.Renderer {
+class Renderer(private val scene: Scene, val sky: Sky, private val before: (Renderer) -> Unit, private val ready: (camera: SurfaceTexture, pages: List<SurfaceTexture>, movie: SurfaceTexture) -> Unit) : GLSurfaceView.Renderer {
     class Stream { var tex = 0; var st: SurfaceTexture? = null; val waiting = java.util.concurrent.atomic.AtomicInteger(); @Volatile var has = false; val m = FloatArray(16); var stamp = 0L }
     /** A new picture of the room is there. */
     @Volatile var onCamera: () -> Unit = {}
@@ -61,7 +61,7 @@ class Renderer(private val scene: Scene, private val before: (Renderer) -> Unit,
 
     private var w = 0; private var h = 0
     private var mesh = 0; private var count = 0
-    private var video = 0; private var sheet = 0; private var shape = 0; private var skin = 0; private var shadow = 0; private var cut = IntArray(3)
+    private var video = 0; private var sheet = 0; private var shape = 0; private var skin = 0; private var shadow = 0; private var around = 0; private var place = 0; private var cut = IntArray(3)
     private val matte = Matte(); private val box = FloatArray(4); private val points = FloatArray(42); private var handOn = false
     private val loc = HashMap<Int, HashMap<String, Int>>()
     private val rot = FloatArray(9); private val mat = FloatArray(16); private val tmp = FloatArray(16)
@@ -69,7 +69,7 @@ class Renderer(private val scene: Scene, private val before: (Renderer) -> Unit,
 
     override fun onSurfaceCreated(gl: GL10?, c: EGLConfig?) {
         loc.clear()
-        video = program(VS, VIDEO); sheet = program(VS, SHEET); shape = program(VS, SHAPE); skin = program(VS, Matte.HAND); shadow = program(VS, Matte.SHADOW)
+        video = program(VS, VIDEO); sheet = program(VS, SHEET); shape = program(VS, SHAPE); around = program(VS, Sky.FS); sky.lost(); skin = program(VS, Matte.HAND); shadow = program(VS, Matte.SHADOW)
         cut = intArrayOf(program(Matte.VS, Matte.SKIN), program(Matte.VS, Matte.SMOOTH), program(Matte.VS, Matte.EDGE)); matte.create()
         buildMesh()
         scene.items.forEach { it.sheet.lost() }
@@ -96,7 +96,7 @@ class Renderer(private val scene: Scene, private val before: (Renderer) -> Unit,
         before(this)
         glDisable(GL_DEPTH_TEST); glDisable(GL_CULL_FACE)
         glBindVertexArray(mesh)
-        cutOut()
+        cutOut(); place = if (scene.camera) 0 else sky.texture()
         // the alpha of the screen notes where windows are: only they get a shadow
         glViewport(0, 0, w, h); glClearColor(0f, 0f, 0f, 0f); glClear(GL_COLOR_BUFFER_BIT)
         for (eye in 0..1) eye(eye)
@@ -148,6 +148,12 @@ class Renderer(private val scene: Scene, private val before: (Renderer) -> Unit,
             cameraMatrix(); glUniformMatrix4fv(at("uTex"), 1, false, mat, 0)
             glUniform2f(at("uHalf"), camTanX, camTanY)
             glColorMask(true, true, true, false); draw(OES, camera.tex); glColorMask(true, true, true, true)
+        }
+        if (place != 0) {
+            use(around, eye, STILL, 0f)
+            f("uFlat", 1f); glUniform4f(at("uArea"), 0f, 2 * SPAN, SPAN, -SPAN); glUniform2f(at("uSpan"), SPAN, SPAN); f("uYaw", sky.turn)
+            matrix(scene.head, rot); glUniformMatrix3fv(at("uLook"), 1, false, rot, 0)
+            draw(GL_TEXTURE_2D, place)
         }
         glEnable(GL_BLEND); glBlendFuncSeparate(GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE)
         scene.head.conjugate(q)
@@ -279,6 +285,9 @@ class Renderer(private val scene: Scene, private val before: (Renderer) -> Unit,
     }
 
     companion object {
+        /** As far as a headset shows, as a tangent. */
+        private const val SPAN = 1.7f
+        private val STILL = Quat()
         private const val OES = GLES11Ext.GL_TEXTURE_EXTERNAL_OES
         private val FLIP = floatArrayOf(1f, 0f, 0f, 0f, 0f, -1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 1f, 0f, 1f)
 

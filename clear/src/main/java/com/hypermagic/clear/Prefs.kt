@@ -12,6 +12,8 @@ class Prefs(c: Context) {
     var size: Float get() = p.getFloat("size", 1f); set(v) = p.edit().putFloat("size", v.coerceIn(0.7f, 1.4f)).apply()
     /** The hand in front of the camera points, presses, scrolls and carries; off = it is never looked for. */
     var hands: Boolean get() = p.getBoolean("hands", true); set(v) = p.edit().putBoolean("hands", v).apply()
+    /** What is around you while the camera is off, see [Sky.ALL]. */
+    var sky: String get() = p.getString("sky", "galaxy")!!; set(v) = p.edit().putString("sky", v).apply()
     /** What the taps on the earphones do, see [TapReader.learn]. */
     var taps: String get() = p.getString("taps", "")!!; set(v) = p.edit().putString("taps", v).apply()
     var report: String get() = p.getString("report", "")!!; set(v) = p.edit().putString("report", v).apply()

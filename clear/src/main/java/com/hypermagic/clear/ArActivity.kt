@@ -77,10 +77,13 @@ class ArActivity : Activity() {
     private val ui = Handler(Looper.getMainLooper())
     private val scene = Scene()
     private val home = Scene.Item(Sheet(1024, 580)); private val dock = Scene.Item(Sheet(1024, 344)); private val keys = Scene.Item(Sheet(1024, 530))
+    /** The places to choose from. */
+    private val places = Scene.Item(Sheet(1024, 640)); private val small by lazy { Sky.small(assets) }; private lateinit var sky: Sky
 
     // written on the UI thread, read while drawing
     private var mode: Mode get() = cur.mode; set(m) { cur.mode = m }
-    @Volatile private var typing = false
+    @Volatile private var typing = false; set(v) { field = v; if (v) choosing = false }
+    @Volatile private var choosing = false
     private var theater: Boolean get() = cur.theater; set(t) { cur.theater = t }
     @Volatile private var size = 1f
     private val zoom get() = cur.zoom
@@ -107,8 +110,9 @@ class ArActivity : Activity() {
         headset.learned = TapReader.read(prefs.taps)
         cur = Win(0); wins = listOf(cur)
         movie = Movie(this, { aspect = movie.aspect; bar() }, ::say)
-        scene.items += listOf(home, dock, keys)
-        renderer = Renderer(scene, ::frame) { c, p, m -> runOnUiThread { surfaces(c, p, m) } }
+        scene.items += listOf(home, dock, keys, places)
+        sky = Sky(assets); if (view == 2) sky.show(prefs.sky)
+        renderer = Renderer(scene, sky, ::frame) { c, p, m -> runOnUiThread { surfaces(c, p, m) } }
         gl = GLSurfaceView(this).apply {
             setEGLContextClientVersion(3)
             setEGLConfigChooser(Smooth(if (light) listOf(0) else listOf(4, 2, 0)))
@@ -223,7 +227,7 @@ class ArActivity : Activity() {
     }
     override fun onDestroy() {
         ui.removeCallbacksAndMessages(null)
-        voice.cancel(); movie.close(); wins.forEach { it.page.release() }; eye.shutdown(); hands.shutdown(); head.shutdown()
+        voice.cancel(); movie.close(); wins.forEach { it.page.release() }; eye.shutdown(); hands.shutdown(); head.shutdown(); sky.shutdown()
         super.onDestroy()
     }
     override fun onNewIntent(i: Intent) { super.onNewIntent(i); i.data?.let { playVideo(it) }; test(i) }
@@ -352,7 +356,9 @@ class ArActivity : Activity() {
         for (o in all) if (o !== c) lay(o, areas[o.slot])
         val area = areas[c.slot]; val under = lay(c, area) - 0.03f; lay(c, home.area)
         for (i in listOf(dock, keys)) put(i.area, c, 1f, under, under - i.sheet.h / 1024f)
-        home.on = m == Mode.HOME; keys.on = typing; dock.on = !typing
+        // in front of the window, so the choice is where you look
+        put(places.area, c, 0.96f, 0.36f, 0.36f - 0.96f * places.sheet.h / places.sheet.w)
+        places.on = choosing && !typing; home.on = m == Mode.HOME && !places.on; keys.on = typing; dock.on = !typing && !choosing
 
         // where the middle of the view points
         scene.head.rotate(dir.set(0f, 0f, -1f), dir)
@@ -486,6 +492,7 @@ class ArActivity : Activity() {
             id.startsWith("web:") -> TILES.firstOrNull { it.id == id }?.let { openPage(it.url) }
             id.startsWith("video:") -> prefs.videos.getOrNull(id.removePrefix("video:").toInt())?.let { playVideo(Uri.parse(it.first)) }
             id.startsWith("win:") -> wins.firstOrNull { it.slot == id.removePrefix("win:").toInt() }?.let { use(it) }
+            id.startsWith("sky:") -> place(id.removePrefix("sky:"))
             id.startsWith("key:") -> page.type(id.removePrefix("key:"))
             else -> when (id) {
                 "home" -> goHome()
@@ -507,7 +514,10 @@ class ArActivity : Activity() {
                 "smaller" -> { size = (size - 0.1f).coerceAtLeast(0.7f); prefs.size = size }
                 "bigger" -> { size = (size + 0.1f).coerceAtMost(1.4f); prefs.size = size }
                 "zoom" -> { zoom.next(); bar() }
-                "view" -> setView((view + 1) % 3)
+                "view" -> { setView((view + 1) % 3); if (view == 2) choose() }
+                "sky" -> choose()
+                "camera" -> { choosing = false; setView(0) }
+                "done" -> { choosing = false; bar() }
                 "move" -> grab()
                 "center" -> { moving = false; centre() }
                 "play" -> { movie.toggle() }
@@ -519,7 +529,7 @@ class ArActivity : Activity() {
 
     /** Down or up: the next video or more of the page; in a full screen video, ten seconds. */
     private fun flick(down: Boolean) {
-        if (!placing.done || typing) return
+        if (!placing.done || typing || choosing) return
         Log.i(TAG, "flick $down")
         when {
             mode == Mode.HOME -> return say("Open YouTube or TikTok first, then scroll")
@@ -574,10 +584,18 @@ class ArActivity : Activity() {
         if (level == TRIM_MEMORY_RUNNING_LOW || level == TRIM_MEMORY_RUNNING_CRITICAL || level >= TRIM_MEMORY_MODERATE) wins.forEach { if (it !== cur) it.page.unload() }
     }
 
-    private fun setView(v: Int) { view = v; eye.show(v < 2); bar() }
-    private fun goHome() { run++; if (mode == Mode.MOVIE) movie.close(); page.pause(); typing = false; mode = Mode.HOME; theater = false; zoom.set(1f); drawHome(); bar() }
+    private fun setView(v: Int) { view = v; eye.show(v < 2); sky.show(if (v == 2) prefs.sky else Sky.NONE); if (v < 2) choosing = false; drawHome(); bar() }
+    /** Another place around you; the choice stays open to try the next one. */
+    private fun place(id: String) { prefs.sky = id; if (view == 2) { sky.show(id); bar() } else setView(2); if (choosing) drawPlaces() }
+    private fun choose() { if (view != 2) setView(2); typing = false; choosing = true; drawPlaces() }
+    private fun drawPlaces() {
+        val cells = (Sky.ALL.map { it.id to it.name } + (Sky.NONE to "Black")).map { "sky:${it.first}" to it.second }
+        places.sheet.draw(Sheet.grid(cells, 5, 24f, 60f, 1000f, 540f) + Sheet.grid(listOf("camera" to "Camera on", "done" to "Done"), 2, 24f, 554f, 1000f, 620f),
+            note = note.ifEmpty { "Choose a background" }, strong = setOf("sky:${prefs.sky}", "done"), pictures = small)
+    }
+    private fun goHome() { run++; if (mode == Mode.MOVIE) movie.close(); page.pause(); typing = false; choosing = false; mode = Mode.HOME; theater = false; zoom.set(1f); drawHome(); bar() }
 
-    private fun openPage(url: String) { if (mode == Mode.MOVIE) movie.close(); page.resume(); mode = Mode.PAGE; typing = false; zoom.set(1f); page.open(url); bar() }
+    private fun openPage(url: String) { if (mode == Mode.MOVIE) movie.close(); page.resume(); mode = Mode.PAGE; typing = false; choosing = false; zoom.set(1f); page.open(url); bar() }
     private fun playVideo(u: Uri) { wins.firstOrNull { it.mode == Mode.MOVIE }?.let { use(it) }; page.pause(); typing = false; aspect = 16f / 9f; mode = Mode.MOVIE; zoom.set(1f); movie.open(u); bar() }
 
     /** A text field took the focus: the keyboard comes by itself. */
@@ -592,13 +610,15 @@ class ArActivity : Activity() {
 
     private fun drawHome() {
         val cells = TILES.map { it.id to it.name } + prefs.videos.take(3).mapIndexed { i, v -> "video:$i" to v.second }
-        home.sheet.draw(Sheet.grid(cells, 3, 40f, 140f, 984f, 545f), "HyperMagic Clear", if (prefs.hands) "Point at a button, then tap with the finger, or tap the headset" else "Look at a button and tap the headset with a finger", big = true)
+        home.sheet.draw(Sheet.grid(cells, 3, 40f, 140f, 984f, 545f), "HyperMagic Clear", if (prefs.hands && view < 2) "Point at a button, then tap with the finger, or tap the headset" else "Look at a button and tap the headset with a finger", big = true)
     }
 
     private fun bar() {
         if (typing) drawKeys()
+        if (choosing) drawPlaces()
         val v = "view" to listOf("Camera on", "Camera dim", "Camera off")[view]
-        val h = "hands" to if (prefs.hands) "Hands on" else "Hands off"
+        // without the camera no hand is seen: its button makes room for the background
+        val h = if (view == 2) "sky" to "Background" else "hands" to if (prefs.hands) "Hands on" else "Hands off"
         val cells = when (mode) {
             Mode.HOME -> listOf("voice" to "Voice", "mic" to "Search mic", v, "move" to "Move", "center" to "Center", "smaller" to "Smaller", "bigger" to "Bigger", h) + if (wins.size > 1) listOf("close" to "Close window") else emptyList()
             Mode.PAGE -> listOf("home" to "Home", "back" to "Back", "up" to "Up", "down" to "Down", "mic" to "Type mic", "keys" to "Keyboard", "voice" to "Voice", v, "move" to "Move", "center" to "Center", "smaller" to "Smaller", "bigger" to "Bigger", "zoom" to zoom.label, "loud" to "Louder", "new" to "New window", "close" to "Close window", h)
@@ -693,6 +713,7 @@ class ArActivity : Activity() {
 
     fun command(text: String) {
         Regex("""\b(?:hands?|kamay)\b.*\b(on|off)\b|\b(on|off)\b.*\b(?:hands?|kamay)\b""").find(text.lowercase())?.let { return setHands("on" in it.groupValues.drop(1)) }
+        Sky.said(text)?.let { if (it.isEmpty()) choose() else { place(it); say("Background: " + (Sky.ALL.firstOrNull { p -> p.id == it }?.name ?: "Black")) }; return }
         when (Desk.said(text)) {
             Desk.Said.NEW -> return newWindow()
             Desk.Said.CLOSE -> return closeWindow()

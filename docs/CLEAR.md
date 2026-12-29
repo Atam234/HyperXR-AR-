@@ -45,6 +45,18 @@ The app targets API 36 and asks for three permissions: camera, microphone and in
 still needs a developer account, a private signing key (see `clear/build.gradle.kts`), the Data
 safety form and a review by Google, which can say no.
 
+
+## Backgrounds
+
+With the camera off, `Sky` shows a picture all around (4096x2048 WebP in `assets/sky`, one in memory at a time), looked up per pixel by direction, or black. Turning the camera off opens the choice; the Background button or "background forest" changes it.
+
+| Pictures | Source |
+|---|---|
+| Starry night, forest, mountain, beach, lake, snow, meadow, sunrise, sunset sea, clouds, city at night | [Poly Haven](https://polyhaven.com), CC0: dikhololo_night, mossy_forest, table_mountain_1, umhlanga_sunrise, lakeside, snowy_park_01, lilienstein, spruit_sunrise, the_sky_is_on_fire, kloofendal_48d_partly_cloudy_puresky, shanghai_bund |
+| Galaxy | Deep Star Maps 2020, NASA/Goddard Space Flight Center Scientific Visualization Studio; Gaia DR2: ESA/Gaia/DPAC. Turned and toned for this app |
+| Earth | NASA Blue Marble (by way of three-globe, MIT) on a drawn sky |
+| Nebula | drawn for this app |
+
 ## Privacy policy
 
 HyperMagic Clear has no account, no ads and no tracking, and its makers receive nothing.

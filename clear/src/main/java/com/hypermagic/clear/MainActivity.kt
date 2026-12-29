@@ -111,7 +111,7 @@ class MainActivity : Activity() {
         heard = text("", 17f, ACCENT, 18)
         teachButton = button("", false, 10) { teach() }
         report = text("", 13f, DIM, 14)
-        text("Press Start AR and put the phone in the headset.\n\nPRESS: look at a button, then press the button of your Bluetooth headset, or tap the side of the VR headset once with a finger.\n\nEARPHONES: tap twice to scroll down, three times to scroll up. Hold while the keyboard is open to speak and type. Set up left and right to give each side its own job.\n\nMOVE THE WINDOW: look at it and hold the button of your Bluetooth headset. The window goes where you look. Press once and it stays there. The Move button does the same, and so does your open palm in front of the camera while Hand control is on.", 15f, DIM, 14)
+        text("Press Start AR and put the phone in the headset.\n\nPRESS: look at a button, then press the button of your Bluetooth headset, or tap the side of the VR headset once with a finger.\n\nEARPHONES: tap twice to scroll down, three times to scroll up. Hold while the keyboard is open to speak and type. Set up left and right to give each side its own job.\n\nMOVE THE WINDOW: look at it and hold the button of your Bluetooth headset. The window goes where you look. Press once and it stays there. The Move button does the same, and so does your open palm in front of the camera while Hand control is on.\n\nBACKGROUND: press Camera on until it says Camera off, then choose a place: galaxy, forest, beach and more. Background changes it again.", 15f, DIM, 14)
 
         text("Hand control", 18f, top = 28)
         lateinit var sw: Button
@@ -140,7 +140,7 @@ class MainActivity : Activity() {
             })
         }, LinearLayout.LayoutParams(-1, dp(44)))
         button("Privacy", false, 16) { AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert).setTitle("Privacy").setMessage(PRIVACY).setPositiveButton("Close", null).show() }
-        text("Free software, GPL-3.0: github.com/Atam234/HyperXR-AR-", 13f, DIM, 16)
+        text("Free software, GPL-3.0: github.com/Atam234/HyperXR-AR-\nBackgrounds: Poly Haven (CC0); Milky Way and Blue Marble: NASA/Goddard Space Flight Center Scientific Visualization Studio, Gaia DPAC: ESA/Gaia/DPAC", 13f, DIM, 16)
 
         val scroll = ScrollView(this).apply { addView(col); setBackgroundColor(Color.rgb(14, 20, 32)) }
         // Android 15 and newer draw apps under the status and navigation bars
