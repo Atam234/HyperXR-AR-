@@ -48,7 +48,7 @@ safety form and a review by Google, which can say no.
 
 ## Backgrounds
 
-With the camera off, `Sky` shows a picture all around (4096x2048 WebP in `assets/sky`, one in memory at a time), looked up per pixel by direction, or black. Turning the camera off opens the choice; the Background button or "background forest" changes it.
+With the camera off, `Sky` shows a picture all around (4096x2048 WebP in `assets/sky`, drawn once onto a cube of 1280 pixels a side, one in memory at a time), or black. The head is still followed by the camera; `Behind` gives each frame the rotation of its own moment. No hand is looked for. Turning the camera off opens the choice; the Background button or "background forest" changes it.
 
 | Pictures | Source |
 |---|---|

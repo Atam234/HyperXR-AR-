@@ -366,4 +366,28 @@ class ClearTest {
         assertEquals("every place once", Sky.ALL.size, Sky.ALL.map { it.id }.toSet().size)
         val words = Sky.ALL.flatMap { it.words.toList() }; assertEquals("a word means one place", words.size, words.toSet().size)
     }
+
+    /** A steady turn, measured 30 times a second with a little error and at uneven times, drawn at uneven times. */
+    @Test fun theViewTurnsEvenlyWithoutTheCameraPicture() {
+        val rnd = java.util.Random(4); val trail = com.hyperxr.headtracking.PoseTrail(); val behind = Behind()
+        val speed = 40.0   // degrees a second
+        fun q(deg: Double) = com.hyperxr.math.Quat.fromAxisAngle(0f, 1f, 0f, Math.toRadians(deg).toFloat())
+        fun deg(q: com.hyperxr.math.Quat) = Math.toDegrees(2 * kotlin.math.atan2(q.y, q.w).toDouble())
+        val ms = 1_000_000L; var newest = q(0.0); val out = com.hyperxr.math.Quat()
+        var stamp = 1000 * ms; var arrives = stamp + 60 * ms; var now = 1000 * ms; var lastNow = 0L; var a0 = 0.0; var b0 = 0.0; var a = 0.0; var b = 0.0; var n = 0; var late = 0.0
+        while (now < 6000 * ms) {
+            while (arrives <= now) {
+                newest = q(speed * (stamp / 1e9 - 1) + rnd.nextGaussian() * 0.04); trail.add(stamp, newest); behind.measured(stamp, arrives)
+                stamp += 33 * ms; arrives = maxOf(arrives, stamp + 55 * ms + (rnd.nextDouble() * 12 * ms).toLong())
+            }
+            val old = deg(newest); val new = if (trail.at(behind.moment(now), out)) deg(out) else 0.0
+            if (now > 2000 * ms) {
+                if (lastNow != 0L) { val want = speed * (now - lastNow) / 1e9; a += kotlin.math.abs(old - a0 - want); b += kotlin.math.abs(new - b0 - want); n++; late = maxOf(late, speed * (now / 1e9 - 1) - new) }
+                a0 = old; b0 = new; lastNow = now
+            }
+            now += (if (rnd.nextInt(3) == 0) 33 else 17) * ms
+        }
+        println("uneven: before %.2f, now %.2f degrees a step; behind at most %.1f".format(a / n, b / n, late))
+        assertTrue("${b / n} of ${a / n}", b < a * 0.25); assertTrue("$late", late < speed * 0.085)
+    }
 }

@@ -25,8 +25,8 @@ android {
         applicationId = "com.hypermagic.clear"
         minSdk = 26
         targetSdk = 36
-        versionCode = 24
-        versionName = "1.23.0"
+        versionCode = 25
+        versionName = "1.23.1"
     }
 
     signingConfigs {

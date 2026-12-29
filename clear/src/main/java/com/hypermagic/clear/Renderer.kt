@@ -61,7 +61,7 @@ class Renderer(private val scene: Scene, val sky: Sky, private val before: (Rend
 
     private var w = 0; private var h = 0
     private var mesh = 0; private var count = 0
-    private var video = 0; private var sheet = 0; private var shape = 0; private var skin = 0; private var shadow = 0; private var around = 0; private var place = 0; private var cut = IntArray(3)
+    private var video = 0; private var sheet = 0; private var shape = 0; private var skin = 0; private var shadow = 0; private var around = 0; private var bake = 0; private var place = 0; private var cut = IntArray(3)
     private val matte = Matte(); private val box = FloatArray(4); private val points = FloatArray(42); private var handOn = false
     private val loc = HashMap<Int, HashMap<String, Int>>()
     private val rot = FloatArray(9); private val mat = FloatArray(16); private val tmp = FloatArray(16)
@@ -69,7 +69,7 @@ class Renderer(private val scene: Scene, val sky: Sky, private val before: (Rend
 
     override fun onSurfaceCreated(gl: GL10?, c: EGLConfig?) {
         loc.clear()
-        video = program(VS, VIDEO); sheet = program(VS, SHEET); shape = program(VS, SHAPE); around = program(VS, Sky.FS); sky.lost(); skin = program(VS, Matte.HAND); shadow = program(VS, Matte.SHADOW)
+        video = program(VS, VIDEO); sheet = program(VS, SHEET); shape = program(VS, SHAPE); around = program(AROUND, Sky.FS); bake = program(Sky.BAKE_VS, Sky.BAKE); sky.lost(); skin = program(VS, Matte.HAND); shadow = program(VS, Matte.SHADOW)
         cut = intArrayOf(program(Matte.VS, Matte.SKIN), program(Matte.VS, Matte.SMOOTH), program(Matte.VS, Matte.EDGE)); matte.create()
         buildMesh()
         scene.items.forEach { it.sheet.lost() }
@@ -91,12 +91,16 @@ class Renderer(private val scene: Scene, val sky: Sky, private val before: (Rend
         try { repeat(n.coerceAtMost(8)) { s.st?.updateTexImage() }; s.st?.getTransformMatrix(s.m); s.stamp = s.st?.timestamp ?: 0L; s.has = true } catch (_: RuntimeException) {}
     }
 
+    /** Show every second step of the screen: an even 30 looks smoother than an uneven 40. */
+    @Volatile var even = false
+
     override fun onDrawFrame(gl: GL10?) {
+        EGL14.eglSwapInterval(EGL14.eglGetCurrentDisplay(), if (even && !scene.camera) 2 else 1)
         latch(camera); for (p in pages) latch(p); latch(movie)
         before(this)
         glDisable(GL_DEPTH_TEST); glDisable(GL_CULL_FACE)
         glBindVertexArray(mesh)
-        cutOut(); place = if (scene.camera) 0 else sky.texture()
+        cutOut(); place = if (scene.camera) 0 else sky.texture(::bake)
         // the alpha of the screen notes where windows are: only they get a shadow
         glViewport(0, 0, w, h); glClearColor(0f, 0f, 0f, 0f); glClear(GL_COLOR_BUFFER_BIT)
         for (eye in 0..1) eye(eye)
@@ -130,6 +134,17 @@ class Renderer(private val scene: Scene, val sky: Sky, private val before: (Rend
         glBindFramebuffer(GL_FRAMEBUFFER, 0)
     }
 
+    private fun bake(wide: Int, turn: Float, cube: Int) {
+        val fb = IntArray(1); glGenFramebuffers(1, fb, 0); glBindFramebuffer(GL_FRAMEBUFFER, fb[0])
+        glViewport(0, 0, Sky.SIDE, Sky.SIDE); glDisable(GL_BLEND)
+        now = bake; glUseProgram(bake); glUniform1i(at("uImage"), 0); f("uYaw", turn)
+        for (i in 0..5) {
+            glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_CUBE_MAP_POSITIVE_X + i, cube, 0)
+            glUniform1i(at("uSide"), i); draw(GL_TEXTURE_2D, wide)
+        }
+        glBindFramebuffer(GL_FRAMEBUFFER, 0); glDeleteFramebuffers(1, fb, 0)
+    }
+
     private fun small(tex: Int) { glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, tex) }
 
     /** The part of the camera picture inside [box]. */
@@ -151,9 +166,9 @@ class Renderer(private val scene: Scene, val sky: Sky, private val before: (Rend
         }
         if (place != 0) {
             use(around, eye, STILL, 0f)
-            f("uFlat", 1f); glUniform4f(at("uArea"), 0f, 2 * SPAN, SPAN, -SPAN); glUniform2f(at("uSpan"), SPAN, SPAN); f("uYaw", sky.turn)
+            f("uFlat", 1f); glUniform4f(at("uArea"), 0f, 2 * SPAN, SPAN, -SPAN); 
             matrix(scene.head, rot); glUniformMatrix3fv(at("uLook"), 1, false, rot, 0)
-            draw(GL_TEXTURE_2D, place)
+            draw(GL_TEXTURE_CUBE_MAP, place)
         }
         glEnable(GL_BLEND); glBlendFuncSeparate(GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE)
         scene.head.conjugate(q)
@@ -322,6 +337,10 @@ void main() {
     }
     gl_Position = vec4(uCentre + t * (d > 1e-5 ? s / d : 1.0) * uScale, 0.0, 1.0);
 }"""
+
+        /** The same, with the direction in the room: the graphics chip can fetch the picture ahead. */
+        private val AROUND = VS.replace("out highp vec2 vUv;", "out highp vec2 vUv;\nout highp vec3 vWay;\nuniform mat3 uLook;   // head -> room")
+            .replace("    vUv = aUv;", "    vUv = aUv;\n    vWay = uLook * vec3(uArea.x + (aUv.x - 0.5) * uArea.y, mix(uArea.z, uArea.w, aUv.y), -1.0);")
 
         private const val ROUND = """
 uniform vec2 uHalf;

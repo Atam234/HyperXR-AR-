@@ -218,7 +218,7 @@ class ArActivity : Activity() {
         prefs.report = "Taps on the headset: $knocks (strongest %.1f, ${knock.readings} readings)\n".format(knock.finder.peak) +
             "Headset button: ${headset.count}, last: ${headset.heard}, connected: ${if (headset.connected) "yes" else "no"}\n" +
             "Turned: camera %.0f, sensor %.0f degrees, not matched ${head.unmatched} (${head.gapMs} ms)\n".format(head.byPicture, head.bySensor) +
-            "Skin in sight: %.0f%%, light: $light, quality ${renderer.quality}\n".format(eye.skinShare * 100) +
+            "Skin in sight: %.0f%%, light: $light, quality ${renderer.quality}${if (renderer.even) " even" else ""}\n".format(eye.skinShare * 100) +
             "Hand: ${if (hands.on) "on" else "off"}, looked ${hands.looks} times, seen ${hands.found}, used ${hands.acts}, %.0f ms each, at %.0f cm, depth sensor: ${if (eye.depthSensor) "yes" else "no"}\n".format(hands.costMs, hands.lastDistance * 100) +
             "Phone resting: ${head.held} of ${head.frames} pictures, shake %.2f, turn %.1f, ${head.sensorName}\n".format(head.rest.shake, Math.toDegrees(head.rest.turned.toDouble())) +
             "Picture: %.0f per second, camera ${eye.size}, tracking ${if (head.byCamera) "camera" else "sensor"} ${head.frames}, lost ${head.lost}\n".format(fps) +
@@ -469,8 +469,11 @@ class ArActivity : Activity() {
         slowSum += dt; slowN++
         if (slowN < 150) return
         val avg = slowSum / slowN; slowSum = 0f; slowN = 0
-        slowRuns = if (avg > if (view < 2) 1f / 27f else 1f / 42f) slowRuns + 1 else 0
-        if (slowRuns < 2 || renderer.quality == 0) return
+        slowRuns = if (avg > if (view < 2) 1f / 27f else if (renderer.even) 1f / 26f else 1f / 45f) slowRuns + 1 else 0
+        if (slowRuns < 2) return
+        // even steps first: they help more than less detail does
+        if (view == 2 && !renderer.even) { renderer.even = true; slowRuns = 0; warm = 180; Log.i(TAG, "even at ${1 / avg} fps"); return }
+        if (renderer.quality == 0) return
         slowRuns = 0; warm = 180; renderer.quality--
         Log.i(TAG, "quality ${renderer.quality} at ${1 / avg} fps")
     }
@@ -584,7 +587,7 @@ class ArActivity : Activity() {
         if (level == TRIM_MEMORY_RUNNING_LOW || level == TRIM_MEMORY_RUNNING_CRITICAL || level >= TRIM_MEMORY_MODERATE) wins.forEach { if (it !== cur) it.page.unload() }
     }
 
-    private fun setView(v: Int) { view = v; eye.show(v < 2); sky.show(if (v == 2) prefs.sky else Sky.NONE); if (v < 2) choosing = false; drawHome(); bar() }
+    private fun setView(v: Int) { view = v; hands.idle = v == 2; renderer.even = false; eye.show(v < 2); sky.show(if (v == 2) prefs.sky else Sky.NONE); if (v < 2) choosing = false; drawHome(); bar() }
     /** Another place around you; the choice stays open to try the next one. */
     private fun place(id: String) { prefs.sky = id; if (view == 2) { sky.show(id); bar() } else setView(2); if (choosing) drawPlaces() }
     private fun choose() { if (view != 2) setView(2); typing = false; choosing = true; drawPlaces() }

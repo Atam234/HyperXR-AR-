@@ -51,7 +51,7 @@ class Head(context: Context, forceCamera: Boolean = false) : SensorEventListener
     @Volatile private var visual: VisualGyro? = null
     private class Shot(val img: GrayImage, val stamp: Long, val mask: ByteArray?)
     private val pending = AtomicReference<Shot?>(null)
-    private val trail = PoseTrail()
+    private val trail = PoseTrail(); private val behind = Behind()
     /** The rotation of a new camera picture is known. */
     @Volatile var followed: () -> Unit = {}
     /** For the report: degrees turned so far, by the camera and by the sensors, and pictures drawn without their own rotation. */
@@ -151,7 +151,7 @@ class Head(context: Context, forceCamera: Boolean = false) : SensorEventListener
         if (finding) finding = v.lost
         else if (StillHold.apply(before, v.orientation, rest.still, v.tracking, dt)) held++
         if (haveUp) headUp().let { if (it.length() in 9.3f..10.3f) v.applyGravity(it, 0.02f) }
-        trail.add(shot.stamp, v.orientation, jump)
+        trail.add(shot.stamp, v.orientation, jump); behind.measured(shot.stamp, System.nanoTime())
         byPicture += Math.toDegrees(before.angleTo(v.orientation).toDouble()).toFloat()
         followed(); frames++; if (!ok) lost++; searching = v.lost
         synchronized(lock) { seen.set(v.orientation); haveSeen = true }
@@ -164,6 +164,7 @@ class Head(context: Context, forceCamera: Boolean = false) : SensorEventListener
     /** Head rotation for the frame drawn now, over the camera picture taken at [stamp] (0 = none is drawn). */
     fun pose(out: Quat, stamp: Long = 0L) {
         if (byCamera && stamp != 0L && trail.at(stamp, tmp)) steadied(tmp, tmp)
+        else if (byCamera && stamp == 0L && behind.moment(System.nanoTime()).let { it != 0L && trail.at(it, tmp) }) steadied(tmp, tmp)
         else if (byCamera && synchronized(lock) { if (haveSeen) tmp.set(seen); haveSeen }) { if (stamp != 0L) { unmatched++; gapMs = (stamp - trail.newest) / 1_000_000 }; steadied(tmp, tmp) }
         else synchronized(lock) {
             if (haveSensor) {

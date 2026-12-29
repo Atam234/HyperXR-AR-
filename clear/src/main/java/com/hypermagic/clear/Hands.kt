@@ -63,6 +63,8 @@ class Hands(private val context: Context, private val head: Head, private val on
     @Volatile var rest = 0L
     /** Whether to look for a hand. */
     @Volatile var on = false; set(v) { if (field != v) { field = v; if (v) handler.post { try { model() } catch (t: Throwable) { fail(t) } } else rest() } }
+    /** The camera is not shown, so a hand could not be used: do not look for one. */
+    @Volatile var idle = false; set(v) { if (field != v) { field = v; if (v) rest() } }
     /** Something with the colour of skin is in the picture. */
     @Volatile var near = false
 
@@ -84,7 +86,7 @@ class Hands(private val context: Context, private val head: Head, private val on
 
     /** Takes a copy of the picture when it is time for another look. Camera thread. */
     fun offer(img: Image, tan: Float) {
-        if (!on || failed) return
+        if (!on || idle || failed) return
         if (seen || busy || near) follow(img, tan)
         // strong light takes the colour out of skin: a hand that was found is looked for anyway, and now and then any
         if (!near && !seen && palm == null && points == null && photo == null && SystemClock.uptimeMillis() - last < 1500) return

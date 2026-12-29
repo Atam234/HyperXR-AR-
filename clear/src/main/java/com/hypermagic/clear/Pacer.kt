@@ -53,3 +53,22 @@ class Meet {
 
     companion object { const val LONGEST = 28L; const val SAME = 4L }
 }
+
+/**
+ * Which moment to show while the camera only measures the head and is not seen itself. Its rotations come
+ * 30 times a second, some early and some late; showing the newest one moves the view in uneven steps.
+ * This is a clock that runs evenly a little behind the camera, so each frame gets the rotation of its own
+ * moment. Times in ns.
+ */
+class Behind {
+    @Volatile private var lag = 0L; private var n = 0
+    /** The picture taken at [stamp] was measured at [now]. */
+    fun measured(stamp: Long, now: Long) {
+        val l = now - stamp
+        if (n == 0 || kotlin.math.abs(l - lag) > 400_000_000L) { lag = l; n = 1; return }
+        lag += (l - lag) / minOf(++n, 30)
+    }
+    /** The time, in the clock of the camera, of what to show at [now]; 0 = not known yet. */
+    fun moment(now: Long) = if (lag == 0L) 0L else now - lag - MORE
+    private companion object { const val MORE = 8_000_000L }
+}
