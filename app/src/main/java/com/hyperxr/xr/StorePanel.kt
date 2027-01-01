@@ -186,7 +186,7 @@ class StorePanel(
             c.canvas.restore()
             c.label("Destaque", x0 + 36f, top + 34f, 22f, XrTheme.accent2, bold = true, maxLines = 1)
             c.label(hero.title, x0 + 36f, top + 66f, 50f, Color.WHITE, bold = true, maxLines = 1, maxWidth = mw * 0.55f)
-            c.label(hero.entry?.limitations?.substringBefore(". Inspirado")?.ifEmpty { hero.subtitle } ?: hero.subtitle, x0 + 36f, top + 128f, 22f, Color.argb(230, 255, 255, 255), maxLines = 2, maxWidth = mw * 0.5f)
+            c.label(hero.entry?.limitations?.let(com.hyperxr.i18n.I18n::t)?.substringBefore(". Inspired")?.ifEmpty { hero.subtitle } ?: hero.subtitle, x0 + 36f, top + 128f, 22f, Color.argb(230, 255, 255, 255), maxLines = 2, maxWidth = mw * 0.5f)
             val (label, act) = mainAction(hero)
             c.button("heroMain", label, x0 + 36f, top + hh - 88f, 230f, 62f, accent = true, enabled = !busy && installing == null) { act() }
             c.button("heroInfo", "Detalhes", x0 + 282f, top + hh - 88f, 190f, 62f) { detail = hero; status = null; dirty = true }

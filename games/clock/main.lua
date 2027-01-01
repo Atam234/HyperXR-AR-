@@ -1,7 +1,7 @@
--- Relógio: clock, date and stopwatch (HyperXR window app)
+-- Clock: clock, date and stopwatch (HyperXR window app)
 local ui, win = hx.ui, hx.window
-local DAYS = { "domingo", "segunda-feira", "terça-feira", "quarta-feira", "quinta-feira", "sexta-feira", "sábado" }
-local MONTHS = { "janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro" }
+local DAYS = { "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday" }
+local MONTHS = { "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December" }
 
 local timeLabel, dateLabel, swLabel, startBtn
 local running, elapsed, lastSecond = false, 0, -1
@@ -18,13 +18,13 @@ function onStart()
   win:add(ui.spacer({}))
   swLabel = win:add(ui.label({ text = fmtStopwatch(0), size = 56, align = "center", color = ui.theme.accent }))
   local row = win:add(ui.row({ gap = 16, height = 84 }))
-  startBtn = row:add(ui.button({ text = "Iniciar", flex = 1, onClick = function()
+  startBtn = row:add(ui.button({ text = "Start", flex = 1, onClick = function()
     running = not running
-    startBtn:set({ text = running and "Pausar" or "Continuar" })
+    startBtn:set({ text = running and "Pause" or "Resume" })
   end }))
-  row:add(ui.button({ text = "Zerar", flex = 1, onClick = function()
+  row:add(ui.button({ text = "Reset", flex = 1, onClick = function()
     running, elapsed = false, 0
-    startBtn:set({ text = "Iniciar" })
+    startBtn:set({ text = "Start" })
     swLabel:set({ text = fmtStopwatch(0) })
   end }))
 end
@@ -34,7 +34,7 @@ function onUpdate(dt)
   if now.sec ~= lastSecond then
     lastSecond = now.sec
     timeLabel:set({ text = string.format("%02d:%02d:%02d", now.hour, now.min, now.sec) })
-    dateLabel:set({ text = string.format("%s, %d de %s de %d", DAYS[now.wday], now.day, MONTHS[now.month], now.year) })
+    dateLabel:set({ text = string.format("%s, %s %d, %d", DAYS[now.wday], MONTHS[now.month], now.day, now.year) })
   end
   if running then
     elapsed = elapsed + dt

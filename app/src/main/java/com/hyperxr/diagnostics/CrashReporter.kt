@@ -31,11 +31,11 @@ object CrashReporter {
                 val sw = StringWriter()
                 error.printStackTrace(PrintWriter(sw))
                 write(app, "java", buildString {
-                    appendLine("Tipo: erro Kotlin/Java")
+                    appendLine("Type: Kotlin/Java error")
                     appendLine("Thread: ${thread.name}")
                     appendLine()
                     appendLine(sw.toString().take(12000))
-                    appendLine("Últimos eventos:")
+                    appendLine("Last events:")
                     Diagnostics.recentEvents().takeLast(40).forEach { appendLine(it) }
                 })
             }
@@ -55,19 +55,19 @@ object CrashReporter {
             if (e.timestamp <= last) continue
             newest = maxOf(newest, e.timestamp)
             val kind = when (e.reason) {
-                ApplicationExitInfo.REASON_CRASH_NATIVE -> "crash nativo (C/C++)"
-                ApplicationExitInfo.REASON_ANR -> "travou (ANR)"
-                ApplicationExitInfo.REASON_LOW_MEMORY -> "sem memória"
+                ApplicationExitInfo.REASON_CRASH_NATIVE -> "native crash (C/C++)"
+                ApplicationExitInfo.REASON_ANR -> "froze (ANR)"
+                ApplicationExitInfo.REASON_LOW_MEMORY -> "out of memory"
                 // Java crashes are already written by the handler above
                 else -> null
             } ?: continue
             val trace = runCatching { e.traceInputStream?.use { it.readBytes() } }.getOrNull()
             write(app, "exit", buildString {
-                appendLine("Tipo: $kind")
-                appendLine("Processo: ${e.processName}")
-                appendLine("Quando: ${fmt(e.timestamp)}")
-                appendLine("Memória (PSS): ${e.pss / 1024} MB")
-                e.description?.let { appendLine("Descrição: $it") }
+                appendLine("Type: $kind")
+                appendLine("Process: ${e.processName}")
+                appendLine("When: ${fmt(e.timestamp)}")
+                appendLine("Memory (PSS): ${e.pss / 1024} MB")
+                e.description?.let { appendLine("Description: $it") }
                 if (trace != null) {
                     appendLine()
                     appendLine(if (e.reason == ApplicationExitInfo.REASON_ANR) String(trace).take(12000) else nativeFrames(trace))
@@ -110,10 +110,10 @@ object CrashReporter {
         val tid = t.num(6) ?: -1L
         t.firstOrNull { it.num == 10 && it.bytes != null }?.let { sigF ->
             val sig = parse(sigF.bytes!!)
-            sb.appendLine("Sinal: ${sig.str(2) ?: sig.num(1)} (${sig.str(4) ?: sig.num(3)})" + (sig.num(9)?.let { "  endereço: 0x" + java.lang.Long.toHexString(it) } ?: ""))
+            sb.appendLine("Signal: ${sig.str(2) ?: sig.num(1)} (${sig.str(4) ?: sig.num(3)})" + (sig.num(9)?.let { "  address: 0x" + java.lang.Long.toHexString(it) } ?: ""))
         }
-        t.str(14)?.takeIf { it.isNotBlank() }?.let { sb.appendLine("Mensagem: $it") }
-        for (c in t.filter { it.num == 15 && it.bytes != null }) parse(c.bytes!!).str(1)?.let { sb.appendLine("Causa: $it") }
+        t.str(14)?.takeIf { it.isNotBlank() }?.let { sb.appendLine("Message: $it") }
+        for (c in t.filter { it.num == 15 && it.bytes != null }) parse(c.bytes!!).str(1)?.let { sb.appendLine("Cause: $it") }
         // threads: map<uint32, Thread> (entries: key = 1, value = 2)
         val threads = t.filter { it.num == 16 && it.bytes != null }.mapNotNull { e -> parse(e.bytes!!).firstOrNull { it.num == 2 && it.bytes != null }?.let { parse(it.bytes!!) } }
         fun frames(th: List<Field>, max: Int): String = th.filter { it.num == 4 && it.bytes != null }.take(max).mapIndexed { k, f ->
@@ -142,14 +142,14 @@ object CrashReporter {
     fun record(context: Context, what: String, error: Throwable) = runCatching {
         val sw = StringWriter()
         error.printStackTrace(PrintWriter(sw))
-        write(context.applicationContext, "caught", "Tipo: erro capturado (o app continuou)\nOnde: $what\n\n" + sw.toString().take(12000) +
-            "\nÚltimos eventos:\n" + Diagnostics.recentEvents().takeLast(30).joinToString("\n"))
+        write(context.applicationContext, "caught", "Type: caught error (the app went on)\nWhere: $what\n\n" + sw.toString().take(12000) +
+            "\nLast events:\n" + Diagnostics.recentEvents().takeLast(30).joinToString("\n"))
     }
 
     private fun write(app: Context, tag: String, body: String, time: Long = System.currentTimeMillis()) {
         val d = dir(app)
         val head = "HyperMagic ${versionName(app)} · Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}) · ${Build.MANUFACTURER} ${Build.MODEL}\n" +
-            "Data: ${fmt(time)}\n"
+            "Date: ${fmt(time)}\n"
         File(d, "$time-$tag.txt").writeText(head + body)
         d.listFiles()?.sortedByDescending { it.name }?.drop(MAX_REPORTS)?.forEach { it.delete() }
     }

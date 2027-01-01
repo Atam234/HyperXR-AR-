@@ -45,7 +45,7 @@ import java.util.concurrent.Executors
 private val ytIo = Executors.newFixedThreadPool(3)
 private val main = Handler(Looper.getMainLooper())
 
-private fun init() = XrYouTube.init("pt", "BR")
+private fun init() = XrYouTube.init("en", "US")
 
 /** Thumbnails, decoded small and cached. */
 private object Thumbs {
@@ -73,9 +73,9 @@ private fun formatDuration(s: Long): String = if (s <= 0) "" else if (s >= 3600)
 
 private fun formatCount(n: Long): String = when {
     n < 0 -> ""
-    n >= 1_000_000_000 -> "%.1f bi".format(n / 1e9)
-    n >= 1_000_000 -> "%.1f mi".format(n / 1e6)
-    n >= 1_000 -> "%.0f mil".format(n / 1e3)
+    n >= 1_000_000_000 -> "%.1fB".format(n / 1e9)
+    n >= 1_000_000 -> "%.1fM".format(n / 1e6)
+    n >= 1_000 -> "%.0fK".format(n / 1e3)
     else -> n.toString()
 }
 

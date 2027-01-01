@@ -89,6 +89,15 @@ class WebWindow(
         }
     }
 
+    override val hasPage: Boolean get() = true
+    override fun findOnPage(query: JSONObject, done: (JSONObject?) -> Unit) {
+        activity.runOnUiThread {
+            val w = web ?: return@runOnUiThread done(null)
+            val src = runCatching { activity.assets.open("pageext/find.js").bufferedReader().use { it.readText() } }.getOrNull() ?: return@runOnUiThread done(null)
+            w.evaluateJavascript("(function(){$src;return hxFind($query);})()") { r -> done(runCatching { JSONObject(r) }.getOrNull()) }
+        }
+    }
+
     /** Scrolls the scrollable element under the window centre (or the page) without touching it. */
     override fun scroll(deltaPx: Float) {
         activity.runOnUiThread {

@@ -93,11 +93,11 @@ class HandBridgeService : Service() {
 
     private fun goForeground() {
         val nm = getSystemService(NotificationManager::class.java)
-        if (Build.VERSION.SDK_INT >= 26) nm.createNotificationChannel(NotificationChannel(CHANNEL, "Mãos nos jogos OpenXR", NotificationManager.IMPORTANCE_LOW))
+        if (Build.VERSION.SDK_INT >= 26) nm.createNotificationChannel(NotificationChannel(CHANNEL, com.hyperxr.i18n.I18n.t("Mãos nos jogos OpenXR"), NotificationManager.IMPORTANCE_LOW))
         val n = (if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, CHANNEL) else @Suppress("DEPRECATION") Notification.Builder(this))
             .setSmallIcon(android.R.drawable.ic_menu_camera)
-            .setContentTitle("HyperMagic: mãos no jogo")
-            .setContentText("A câmera rastreia suas mãos enquanto o jogo pede")
+            .setContentTitle(com.hyperxr.i18n.I18n.t("HyperMagic: mãos no jogo"))
+            .setContentText(com.hyperxr.i18n.I18n.t("A câmera rastreia suas mãos enquanto o jogo pede"))
             .setOngoing(true)
             .build()
         if (Build.VERSION.SDK_INT >= 30) startForeground(NOTIFICATION_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA)

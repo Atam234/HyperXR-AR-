@@ -46,11 +46,6 @@ class SettingsHubPanel(private val a: LauncherActions, private val open: (String
     private val categories: List<Category> = listOf(
         Category("system", "tune", "Sistema", "Modo, recentralizar, tela 2D", listOf(
             Item.Info("Modo") { "${a.modeDescription} • ${a.trackingDescription}" },
-            Item.Action("Idioma", "Toque para trocar: Português, English, Español, Русский") {
-                val langs = com.hyperxr.i18n.I18n.LANGUAGES.map { it.first }
-                settings.update { st -> st.copy(language = langs[(langs.indexOf(com.hyperxr.i18n.Translations.resolve(st.language)) + 1) % langs.size]) }
-            },
-            Item.Info("Idioma atual") { com.hyperxr.i18n.I18n.LANGUAGES.first { it.first == com.hyperxr.i18n.I18n.language }.second },
             Item.Toggle("HyperBot", "O robozinho na sua mesa", { it.launcher.hyperBot }) { s, v -> s.copy(launcher = s.launcher.copy(hyperBot = v)) },
             Item.Toggle("Interface Meta", "Desligado: interface Hyper (a do HyperMagic)", { it.launcher.mode == LauncherMode.META }) { s, v ->
                 a.setMode(if (v) LauncherMode.META else LauncherMode.HYPER); s.copy(launcher = s.launcher.copy(mode = if (v) LauncherMode.META else LauncherMode.HYPER)) },

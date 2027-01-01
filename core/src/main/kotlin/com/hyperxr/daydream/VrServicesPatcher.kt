@@ -30,7 +30,7 @@ object VrServicesPatcher {
     const val VR_KEYBOARD = "com.google.android.vr.inputmethod"
 
     enum class Role(val label: String) {
-        VR_SERVICES("Serviços do Google para RV"), DAYDREAM("Daydream"), KEYBOARD("Teclado de RV do Google"), GAME("App ou jogo Daydream"), OTHER("Outro app")
+        VR_SERVICES("Google VR Services"), DAYDREAM("Daydream"), KEYBOARD("Google VR keyboard"), GAME("Daydream app or game"), OTHER("Other app")
     }
 
     fun roleOf(pkg: String, daydreamCategory: Boolean): Role = when (pkg) {
@@ -46,27 +46,27 @@ object VrServicesPatcher {
     const val MIN_TARGET_SDK = 24
 
     val RULES: List<DexRules.Rule> = listOf(
-        DexRules.Answer("Landroid/content/pm/PackageManager;", "hasSystemFeature", "\"O celular tem modo VR do Android?\" responde sim", 1, VR_FEATURES),
-        DexRules.Drop("Landroid/app/Activity;", "setVrModeEnabled", "Troca para o modo VR do Android removida (não existe neste celular)", shorty = "VZL"),
-        DexRules.Answer("Lcom/google/vr/ndk/base/DaydreamApi;", "isDaydreamReadyPlatform", "\"Celular Daydream?\" (SDK de VR) responde sim", 1),
-        DexRules.Answer("Lcom/google/vr/ndk/base/DaydreamUtils;", "isDaydreamPhone", "\"Celular Daydream?\" (SDK de VR) responde sim", 1),
-        DexRules.Answer("Lcom/google/vr/ndk/base/DaydreamUtilsWrapper;", "isDaydreamPhone", "\"Celular Daydream?\" (SDK de VR) responde sim", 1),
-        DexRules.Answer("Lcom/google/android/gms/common/GoogleSignatureVerifier;", "isPackageGoogleSigned", "Verificação de assinatura do Google aceita a assinatura nova", 1),
-        DexRules.Answer("Lcom/google/android/gms/common/GoogleSignatureVerifier;", "isUidGoogleSigned", "Verificação de assinatura do Google aceita a assinatura nova", 1),
-        DexRules.Answer("Lcom/google/android/gms/common/GoogleSignatureVerifier;", "isGooglePublicSignedPackage", "Verificação de assinatura do Google aceita a assinatura nova", 1),
+        DexRules.Answer("Landroid/content/pm/PackageManager;", "hasSystemFeature", "\"Does the phone have Android VR mode?\" answers yes", 1, VR_FEATURES),
+        DexRules.Drop("Landroid/app/Activity;", "setVrModeEnabled", "Switch to Android VR mode removed (it does not exist on this phone)", shorty = "VZL"),
+        DexRules.Answer("Lcom/google/vr/ndk/base/DaydreamApi;", "isDaydreamReadyPlatform", "\"Daydream phone?\" (VR SDK) answers yes", 1),
+        DexRules.Answer("Lcom/google/vr/ndk/base/DaydreamUtils;", "isDaydreamPhone", "\"Daydream phone?\" (VR SDK) answers yes", 1),
+        DexRules.Answer("Lcom/google/vr/ndk/base/DaydreamUtilsWrapper;", "isDaydreamPhone", "\"Daydream phone?\" (VR SDK) answers yes", 1),
+        DexRules.Answer("Lcom/google/android/gms/common/GoogleSignatureVerifier;", "isPackageGoogleSigned", "Google signature check accepts the new signature", 1),
+        DexRules.Answer("Lcom/google/android/gms/common/GoogleSignatureVerifier;", "isUidGoogleSigned", "Google signature check accepts the new signature", 1),
+        DexRules.Answer("Lcom/google/android/gms/common/GoogleSignatureVerifier;", "isGooglePublicSignedPackage", "Google signature check accepts the new signature", 1),
         // the apps verify each other through the system (the Daydream binds the Serviço para RV and
         // each checks the other's signature): both are re-signed with this phone's key, so
         // PackageManager.checkSignatures between them is made to answer "the same" (SIGNATURE_MATCH = 0)
-        DexRules.Answer("Landroid/content/pm/PackageManager;", "checkSignatures", "Verificação de que os apps de RV têm a mesma assinatura aceita a nova", 0, shorty = "ILL"),
-        DexRules.Answer("Landroid/content/pm/PackageManager;", "checkSignatures", "Verificação de que os apps de RV têm a mesma assinatura aceita a nova", 0, shorty = "III"),
+        DexRules.Answer("Landroid/content/pm/PackageManager;", "checkSignatures", "The check that VR apps share one signature accepts the new one", 0, shorty = "ILL"),
+        DexRules.Answer("Landroid/content/pm/PackageManager;", "checkSignatures", "The check that VR apps share one signature accepts the new one", 0, shorty = "III"),
         // The real crash: the Google Play Services reject the re-signed apps ("GoogleCertificatesRslt:
         // not allowed", go/gsrlt) when they sync their feature flags (Phenotype). Make the apps see
         // the Play Services as unavailable (1 = SERVICE_MISSING) so they skip that call instead of
         // crashing on it. Public Play Services API names, which obfuscation keeps.
-        DexRules.Answer("Lcom/google/android/gms/common/GoogleApiAvailability;", "isGooglePlayServicesAvailable", "Jogos param de pedir os Serviços do Google Play (Play Services vistos como ausentes)", 1),
-        DexRules.Answer("Lcom/google/android/gms/common/GoogleApiAvailabilityLight;", "isGooglePlayServicesAvailable", "Jogos param de pedir os Serviços do Google Play (Play Services vistos como ausentes)", 1),
-        DexRules.Answer("Lcom/google/android/gms/common/GooglePlayServicesUtil;", "isGooglePlayServicesAvailable", "Jogos param de pedir os Serviços do Google Play (Play Services vistos como ausentes)", 1),
-        DexRules.Answer("Lcom/google/android/gms/common/GooglePlayServicesUtilLight;", "isGooglePlayServicesAvailable", "Jogos param de pedir os Serviços do Google Play (Play Services vistos como ausentes)", 1),
+        DexRules.Answer("Lcom/google/android/gms/common/GoogleApiAvailability;", "isGooglePlayServicesAvailable", "Games stop asking for Google Play Services (Play Services seen as absent)", 1),
+        DexRules.Answer("Lcom/google/android/gms/common/GoogleApiAvailabilityLight;", "isGooglePlayServicesAvailable", "Games stop asking for Google Play Services (Play Services seen as absent)", 1),
+        DexRules.Answer("Lcom/google/android/gms/common/GooglePlayServicesUtil;", "isGooglePlayServicesAvailable", "Games stop asking for Google Play Services (Play Services seen as absent)", 1),
+        DexRules.Answer("Lcom/google/android/gms/common/GooglePlayServicesUtilLight;", "isGooglePlayServicesAvailable", "Games stop asking for Google Play Services (Play Services seen as absent)", 1),
     )
 
     class Report(
@@ -95,12 +95,12 @@ object VrServicesPatcher {
                 }
                 s.name == "isSplitRequired" && s.dataType == BinaryXml.TYPE_INT_BOOLEAN && s.data != 0 -> {
                     bb.putInt(s.dataOffset, 0)
-                    changes += "APKs adicionais da Play Store deixam de ser obrigatórios"
+                    changes += "Extra APKs from the Play Store are no longer required"
                 }
                 s.element == "uses-sdk" && s.name == "targetSdkVersion" && s.rawString == null &&
                     (s.dataType == BinaryXml.TYPE_INT_DEC || s.dataType == BinaryXml.TYPE_INT_HEX) && s.data < MIN_TARGET_SDK -> {
                     bb.putInt(s.dataOffset, MIN_TARGET_SDK)
-                    changes += "targetSdk ${s.data} → $MIN_TARGET_SDK (o Android 14 a 16 recusa instalar alvos mais antigos)"
+                    changes += "targetSdk ${s.data} → $MIN_TARGET_SDK (Android 14 to 16 refuses to install older targets)"
                 }
             }
         }
@@ -111,7 +111,7 @@ object VrServicesPatcher {
     fun patch(input: File, output: File, dryRun: Boolean = false): Report = ZipFile(input).use { zip ->
         val entries = zip.entries().asSequence().toList()
         val names = entries.map { it.name }.toSet()
-        val manifestEntry = zip.getEntry("AndroidManifest.xml") ?: error("Não é um APK (falta o AndroidManifest.xml)")
+        val manifestEntry = zip.getEntry("AndroidManifest.xml") ?: error("Not an APK (AndroidManifest.xml is missing)")
         val manifestBytes = zip.getInputStream(manifestEntry).use { it.readBytes() }
         val manifest = BinaryXml.parse(manifestBytes)
         val pkg = manifest.attr("package") ?: ""
@@ -122,7 +122,7 @@ object VrServicesPatcher {
         val changes = ArrayList(manifestChanges)
         val warnings = ArrayList<String>()
         val blockers = ArrayList<String>()
-        if (role == Role.OTHER) warnings += "Este app não parece ser do Daydream: as correções só mexem em verificações de VR"
+        if (role == Role.OTHER) warnings += "This app does not look like a Daydream app: the fixes only touch VR checks"
 
         val dexPatched = HashMap<String, ByteArray>()
         val hits = LinkedHashMap<String, Int>()
@@ -130,14 +130,14 @@ object VrServicesPatcher {
             val r = DexRules.patch(zip.getInputStream(zip.getEntry(name)).use { it.readBytes() }, RULES)
             if (r.total > 0) { dexPatched[name] = r.dex; for ((k, v) in r.hits) hits[k] = (hits[k] ?: 0) + v }
         }
-        for ((label, n) in hits) changes += "$label ($n ${if (n == 1) "ponto" else "pontos"})"
-        if (hits.isEmpty() && role != Role.OTHER) warnings += "Nenhuma verificação de VR encontrada no código: o app pode já funcionar, ou as verificações dele usam nomes que não são do Android"
+        for ((label, n) in hits) changes += "$label ($n ${if (n == 1) "place" else "places"})"
+        if (hits.isEmpty() && role != Role.OTHER) warnings += "No VR check found in the code: the app may already work, or its checks use names that are not Android's"
         if (role == Role.VR_SERVICES || role == Role.DAYDREAM) {
-            if (hits.keys.none { it.startsWith("Verificação de assinatura") })
-                warnings += "Verificação de assinatura do Google não encontrada pelo nome: se o Daydream disser que os Serviços para RV não estão instalados, mande o relatório"
+            if (hits.keys.none { it.startsWith("Google signature check") })
+                warnings += "Google signature check not found by name: if Daydream says VR Services is not installed, send the report"
         }
         if (names.none { it.startsWith("lib/arm64-v8a/") } && names.any { it.startsWith("lib/armeabi") })
-            warnings += "Só código 32 bits: não roda em celulares que só executam 64 bits (muitos com Android 14+)"
+            warnings += "32-bit code only: does not run on phones that only run 64-bit (many with Android 14+)"
         if (dryRun || blockers.isNotEmpty()) return Report(pkg, version, role, changes, warnings, blockers)
 
         ZipOutputStream(output.outputStream().buffered(1 shl 20)).use { out ->

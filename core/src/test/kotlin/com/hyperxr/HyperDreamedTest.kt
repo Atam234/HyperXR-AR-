@@ -20,9 +20,9 @@ class HyperDreamedTest {
         val r = DexRules.patch(dex, VrServicesPatcher.RULES)
         val h = r.hits
         // three VR feature checks (two in daydreamReady, one with a version), not the camera one
-        assertEquals(3, h.entries.first { it.key.startsWith("\"O celular tem modo VR") }.value)
-        assertEquals(1, h.entries.first { it.key.startsWith("Troca para o modo VR") }.value)
-        assertEquals(1, h.entries.first { it.key.startsWith("Verificação de assinatura") }.value)
+        assertEquals(3, h.entries.first { it.key.startsWith("\"Does the phone have") }.value)
+        assertEquals(1, h.entries.first { it.key.startsWith("Switch to Android VR mode") }.value)
+        assertEquals(1, h.entries.first { it.key.startsWith("Google signature check") }.value)
         assertEquals(dex.size, r.dex.size)
         val b = ByteBuffer.wrap(r.dex).order(ByteOrder.LITTLE_ENDIAN)
         assertEquals(Adler32().apply { update(r.dex, 12, r.dex.size - 12) }.value.toInt(), b.getInt(8))
@@ -45,7 +45,7 @@ class HyperDreamedTest {
         }
         val out = java.io.File(dir, "out.apk")
         val rep = VrServicesPatcher.patch(apk, out)
-        assertTrue(rep.changes.toString(), rep.changes.any { it.startsWith("\"O celular tem modo VR") })
+        assertTrue(rep.changes.toString(), rep.changes.any { it.startsWith("\"Does the phone have") })
         java.util.zip.ZipFile(out).use { z ->
             assertEquals(null, z.getEntry("META-INF/CERT.RSA")); assertEquals(null, z.getEntry("META-INF/MANIFEST.MF"))
             val patched = z.getInputStream(z.getEntry("classes.dex")).readBytes()

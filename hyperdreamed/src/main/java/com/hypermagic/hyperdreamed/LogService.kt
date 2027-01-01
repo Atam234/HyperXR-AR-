@@ -29,8 +29,8 @@ class LogService() : ILogService.Stub() {
         return buildString {
             append("=== ").append(info()).append(" ===\n")
             append("=== crash ===\n")
-            append(if (crash.isBlank()) "(buffer de crash vazio)\n" else crash)
-            append("\n=== main/system (filtrado) ===\n")
+            append(if (crash.isBlank()) "(empty crash buffer)\n" else crash)
+            append("\n=== main/system (filtered) ===\n")
             append(kept.takeLast(500).joinToString("\n"))
         }
     }
@@ -40,20 +40,20 @@ class LogService() : ILogService.Stub() {
         ParcelFileDescriptor.AutoCloseInputStream(apk).use { input -> p.outputStream.use { input.copyTo(it, 256 * 1024) } }
         val out = p.inputStream.bufferedReader().readText().trim()
         p.waitFor()
-        if (out.contains("Success")) "" else out.ifEmpty { "pm install falhou (código ${p.exitValue()})" }
-    } catch (t: Throwable) { "Erro: ${t.message}" }
+        if (out.contains("Success")) "" else out.ifEmpty { "pm install failed (code ${p.exitValue()})" }
+    } catch (t: Throwable) { "Error: ${t.message}" }
 
     override fun uninstall(pkg: String): String {
-        if (!pkg.matches(PKG)) return "pacote inválido"
+        if (!pkg.matches(PKG)) return "invalid package"
         val out = run(listOf("pm", "uninstall", pkg)).trim()
         return if (out.contains("Success")) "" else out
     }
 
     override fun launch(pkg: String): String {
-        if (!pkg.matches(PKG)) return "pacote inválido"
+        if (!pkg.matches(PKG)) return "invalid package"
         // monkey finds and starts the package's launcher activity without naming the component
         val out = run(listOf("monkey", "-p", pkg, "-c", "android.intent.category.LAUNCHER", "1")).trim()
-        return if (out.contains("No activities found")) "Sem tela inicial para abrir em $pkg" else ""
+        return if (out.contains("No activities found")) "No start screen to open in $pkg" else ""
     }
 
     private fun run(cmd: List<String>): String = try {
@@ -61,7 +61,7 @@ class LogService() : ILogService.Stub() {
         val out = p.inputStream.bufferedReader().readText()
         p.waitFor()
         out
-    } catch (t: Throwable) { "Erro: ${t.message}" }
+    } catch (t: Throwable) { "Error: ${t.message}" }
 
     companion object {
         private val PKG = Regex("^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z0-9_]+)+$")

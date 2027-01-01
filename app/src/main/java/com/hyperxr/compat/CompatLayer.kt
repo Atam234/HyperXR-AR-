@@ -158,7 +158,7 @@ object CompatLayer {
         val uri = androidx.core.content.FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", apk)
         val send = Intent(Intent.ACTION_SEND).setType("application/vnd.android.package-archive").putExtra(Intent.EXTRA_STREAM, uri)
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        ctx.startActivity(Intent.createChooser(send, "Enviar o HyperConnect para o outro celular").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        ctx.startActivity(Intent.createChooser(send, com.hyperxr.i18n.I18n.t("Enviar o HyperConnect para o outro celular")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         "Escolha como enviar, na tela do celular"
     } catch (t: Throwable) { "Não deu para compartilhar: ${t.message}" }
 

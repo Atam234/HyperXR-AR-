@@ -35,7 +35,7 @@ import kotlin.math.sqrt
 @SuppressLint("MissingPermission")
 class ControllerEmulator(private val ctx: Context) : SensorEventListener {
     val state = DaydreamBle.State()
-    @Volatile var status = "Parado"; private set
+    @Volatile var status = "Stopped"; private set
     @Volatile var connectedName: String? = null; private set
     var onChange: (() -> Unit)? = null
 
@@ -55,11 +55,11 @@ class ControllerEmulator(private val ctx: Context) : SensorEventListener {
 
     /** Why it cannot run here, or null. */
     fun unsupported(): String? {
-        val a = bt?.adapter ?: return "Este celular não tem Bluetooth"
-        if (!a.isEnabled) return "Ligue o Bluetooth"
-        if (a.bluetoothLeAdvertiser == null || !a.isMultipleAdvertisementSupported) return "O Bluetooth deste celular não consegue anunciar como periférico BLE (precisa disso para virar controle)"
+        val a = bt?.adapter ?: return "This phone has no Bluetooth"
+        if (!a.isEnabled) return "Turn on Bluetooth"
+        if (a.bluetoothLeAdvertiser == null || !a.isMultipleAdvertisementSupported) return "This phone's Bluetooth cannot advertise as a BLE peripheral (needed to become a controller)"
         if (sm.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR) == null && sm.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR) == null)
-            return "Este celular não tem giroscópio: o controle não saberia para onde aponta"
+            return "This phone has no gyroscope: the controller would not know where it points"
         return null
     }
 
@@ -71,7 +71,7 @@ class ControllerEmulator(private val ctx: Context) : SensorEventListener {
             originalName = adapter.name
             runCatching { adapter.setName(DaydreamBle.NAME) }
         }
-        val s = bt.openGattServer(ctx, callback) ?: return "Não deu para abrir o servidor Bluetooth"
+        val s = bt.openGattServer(ctx, callback) ?: return "Could not open the Bluetooth server"
         server = s
         val svc = BluetoothGattService(UUID.fromString(DaydreamBle.SERVICE), BluetoothGattService.SERVICE_TYPE_PRIMARY)
         val r = BluetoothGattCharacteristic(UUID.fromString(DaydreamBle.REPORT),
@@ -104,7 +104,7 @@ class ControllerEmulator(private val ctx: Context) : SensorEventListener {
             .setConnectable(true).setTimeout(0).build()
         val data = AdvertiseData.Builder().setIncludeDeviceName(rename).addServiceUuid(ParcelUuid.fromString(DaydreamBle.SERVICE)).build()
         adapter.bluetoothLeAdvertiser.startAdvertising(settings, data, advertising)
-        setStatus("Anunciando como controle Daydream…")
+        setStatus("Advertising as a Daydream controller…")
         return null
     }
 
@@ -119,7 +119,7 @@ class ControllerEmulator(private val ctx: Context) : SensorEventListener {
         server = null; subscribed.clear(); connectedName = null
         originalName?.let { n -> runCatching { bt.adapter.setName(n) } }
         originalName = null
-        setStatus("Parado")
+        setStatus("Stopped")
     }
 
     private fun setStatus(s: String) { status = s; onChange?.invoke() }
@@ -127,10 +127,10 @@ class ControllerEmulator(private val ctx: Context) : SensorEventListener {
     private val advertising = object : AdvertiseCallback() {
         override fun onStartFailure(errorCode: Int) {
             setStatus(when (errorCode) {
-                ADVERTISE_FAILED_DATA_TOO_LARGE -> "Anúncio grande demais (nome do Bluetooth longo)"
-                ADVERTISE_FAILED_FEATURE_UNSUPPORTED -> "Este celular não anuncia como periférico BLE"
-                ADVERTISE_FAILED_TOO_MANY_ADVERTISERS -> "Bluetooth ocupado com outros anúncios; tente de novo"
-                else -> "Falha ao anunciar (erro $errorCode)"
+                ADVERTISE_FAILED_DATA_TOO_LARGE -> "Advertisement too big (long Bluetooth name)"
+                ADVERTISE_FAILED_FEATURE_UNSUPPORTED -> "This phone does not advertise as a BLE peripheral"
+                ADVERTISE_FAILED_TOO_MANY_ADVERTISERS -> "Bluetooth busy with other advertisements; try again"
+                else -> "Failed to advertise (error $errorCode)"
             })
         }
     }
@@ -143,10 +143,10 @@ class ControllerEmulator(private val ctx: Context) : SensorEventListener {
         override fun onConnectionStateChange(device: BluetoothDevice, status: Int, newState: Int) {
             if (newState == BluetoothProfile.STATE_CONNECTED) {
                 connectedName = runCatching { device.name }.getOrNull() ?: device.address
-                setStatus("Conectado a $connectedName")
+                setStatus("Connected to $connectedName")
             } else {
                 subscribed.remove(device)
-                if (subscribed.isEmpty()) { connectedName = null; setStatus("Anunciando como controle Daydream…") }
+                if (subscribed.isEmpty()) { connectedName = null; setStatus("Advertising as a Daydream controller…") }
             }
         }
 
@@ -165,7 +165,7 @@ class ControllerEmulator(private val ctx: Context) : SensorEventListener {
                                               responseNeeded: Boolean, offset: Int, value: ByteArray?) {
             if (d.uuid.toString() == DaydreamBle.CLIENT_CONFIG) {
                 if (value != null && value.isNotEmpty() && value[0].toInt() and 1 != 0) subscribed += device else subscribed -= device
-                if (subscribed.isNotEmpty()) setStatus("Conectado a ${connectedName ?: "Serviços para RV"}: enviando movimento")
+                if (subscribed.isNotEmpty()) setStatus("Connected to ${connectedName ?: "VR Services"}: sending motion")
             }
             if (responseNeeded) server?.sendResponse(device, requestId, BluetoothGatt.GATT_SUCCESS, offset, value)
         }

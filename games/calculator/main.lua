@@ -1,4 +1,4 @@
--- Calculadora (HyperXR window app). Expressions are evaluated by a small parser,
+-- Calculator (HyperXR window app). Expressions are evaluated by a small parser,
 -- never by load(), so the input can not execute code.
 local ui, win = hx.ui, hx.window
 local expr = ""
@@ -11,13 +11,13 @@ local function tokenize(s)
     if c:match("%s") then i = i + 1
     elseif c:match("[%d%.]") then
       local num = s:match("^[%d%.]+", i)
-      if select(2, num:gsub("%.", "")) > 1 then return nil, "número inválido" end
+      if select(2, num:gsub("%.", "")) > 1 then return nil, "invalid number" end
       tokens[#tokens + 1] = { t = "num", v = tonumber(num) }
       i = i + #num
     elseif c:match("[%+%-%*/%%%^%(%)]") then
       tokens[#tokens + 1] = { t = "op", v = c }
       i = i + 1
-    else return nil, "caractere inválido" end
+    else return nil, "invalid character" end
   end
   return tokens
 end
@@ -33,15 +33,15 @@ local function evaluate(s)
   local parseExpr
   local function primary()
     local t = take()
-    if not t then error("expressão incompleta", 0) end
+    if not t then error("incomplete expression", 0) end
     if t.t == "num" then return t.v end
     if t.v == "(" then
       local v = parseExpr()
       local close = take()
-      if not close or close.v ~= ")" then error("falta ')'", 0) end
+      if not close or close.v ~= ")" then error("missing ')'", 0) end
       return v
     end
-    error("símbolo inesperado " .. t.v, 0)
+    error("unexpected symbol " .. t.v, 0)
   end
   local unary
   local function power()
@@ -62,7 +62,7 @@ local function evaluate(s)
       local op = take().v
       local r = unary()
       if op == "*" then v = v * r elseif op == "/" then
-        if r == 0 then error("divisão por zero", 0) end
+        if r == 0 then error("division by zero", 0) end
         v = v / r
       else v = v % r end
     end
@@ -79,7 +79,7 @@ local function evaluate(s)
   end
   local ok, result = pcall(parseExpr)
   if not ok then return nil, result end
-  if pos <= #tokens then return nil, "símbolo inesperado" end
+  if pos <= #tokens then return nil, "unexpected symbol" end
   return result
 end
 calculator_evaluate = evaluate -- exposed for tests
@@ -99,7 +99,7 @@ local function press(key)
       history:set({ text = expr .. " =" })
       expr = fmt(v)
     else
-      history:set({ text = "erro: " .. tostring(err) })
+      history:set({ text = "error: " .. tostring(err) })
     end
   else
     expr = expr .. key

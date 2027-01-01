@@ -91,7 +91,7 @@ class RtmHandEngine(private val context: Context) : HandEngine {
         }
         for ((label, name) in tries) {
             val step = "rtmpose:$label"
-            if (com.hyperxr.diagnostics.NativeCrashGuard.blocked(step)) { Diagnostics.log("RTMPose: $label skipped (it crashed this phone before)"); continue }
+            if (com.hyperxr.diagnostics.NativeCrashGuard.blockedModel(step, accelerator = name != null)) { Diagnostics.log("RTMPose: $label skipped (it crashed this phone before)"); continue }
             try {
                 val opts = Interpreter.Options()
                 when (name) {
@@ -123,13 +123,15 @@ class RtmHandEngine(private val context: Context) : HandEngine {
             detectorDevice = "CPU"
             // the NPU too (NNAPI): kept only when it is really faster on this phone
             val step = "rtmdet:nnapi"
-            if (!com.hyperxr.diagnostics.NativeCrashGuard.blocked(step)) runCatching {
+            if (!com.hyperxr.diagnostics.NativeCrashGuard.blockedModel(step, accelerator = true)) runCatching {
                 val npu = com.hyperxr.diagnostics.NativeCrashGuard.run(step) {
                     e.createSession(bytes, OrtSession.SessionOptions().apply {
                         addNnapi(java.util.EnumSet.of(ai.onnxruntime.providers.NNAPIFlags.USE_FP16, ai.onnxruntime.providers.NNAPIFlags.CPU_DISABLED))
                     })
                 }
-                val tCpu = timeDetector(cpu); val tNpu = timeDetector(npu)
+                val tCpu = timeDetector(cpu)
+                // the first runs can crash the driver too, not only creating the session
+                val tNpu = com.hyperxr.diagnostics.NativeCrashGuard.run(step) { timeDetector(npu) }
                 if (tNpu < tCpu * 0.85f) { detector = npu; detectorDevice = "NPU"; cpu.close() } else npu.close()
                 Diagnostics.log("RTMDet: CPU %.1f ms, NPU %.1f ms -> %s".format(tCpu, tNpu, detectorDevice))
             }.onFailure { Diagnostics.log("RTMDet on the NPU: ${it.message}") }

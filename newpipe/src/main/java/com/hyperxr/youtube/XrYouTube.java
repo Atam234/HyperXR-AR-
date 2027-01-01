@@ -87,12 +87,12 @@ public final class XrYouTube {
 
     static String categoryLabel(final String id) {
         final String l = id.toLowerCase(Locale.ROOT);
-        if (l.contains("music")) return "Música";
-        if (l.contains("gaming")) return "Jogos";
-        if (l.contains("live")) return "Ao vivo";
-        if (l.contains("movie")) return "Filmes e trailers";
+        if (l.contains("music")) return "Music";
+        if (l.contains("gaming")) return "Games";
+        if (l.contains("live")) return "Live";
+        if (l.contains("movie")) return "Movies and trailers";
         if (l.contains("podcast")) return "Podcasts";
-        if (l.contains("trending")) return "Em alta";
+        if (l.contains("trending")) return "Trending";
         return id;
     }
 

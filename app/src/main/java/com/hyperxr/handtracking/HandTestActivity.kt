@@ -65,7 +65,7 @@ class HandTestActivity : Activity() {
         val focal = ch.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.firstOrNull()
         val fx = if (sensor != null && focal != null) size.width * focal / sensor.width else size.width / (2f * kotlin.math.tan(0.55f))
         val intr = CameraIntrinsics(fx, fx, size.width / 2f, size.height / 2f, size.width, size.height)
-        view.fovText = "FOV horizontal %.0f°".format(Math.toDegrees(2.0 * atan(size.width / (2.0 * fx))))
+        view.fovText = "Horizontal FOV %.0f°".format(Math.toDegrees(2.0 * atan(size.width / (2.0 * fx))))
         @Suppress("DEPRECATION")
         val rot180 = windowManager.defaultDisplay.rotation == Surface.ROTATION_270
         val r = ImageReader.newInstance(size.width, size.height, ImageFormat.YUV_420_888, 3)
@@ -134,12 +134,12 @@ class HandTestActivity : Activity() {
                 }
             }
             var y = 48f
-            fun line(t: String) { c.drawText(t, 24f, y, text); y += 44f }
-            line("Teste de hand tracking — ${hands.status} (${hands.backendInUse})")
+            fun line(t: String) { c.drawText(com.hyperxr.i18n.I18n.t(t), 24f, y, text); y += 44f }
+            line("Hand tracking test — ${hands.status} (${hands.backendInUse})")
             line(hands.stats)
             for ((side, t) in hands.trackers) {
                 val st = t.state
-                line("${if (side == Handedness.LEFT) "Esquerda" else "Direita"}: ${st.state} · ${st.gesture} · pinça ${"%.0f".format(st.pinchRatio * 100)}% da palma (fecha < ${"%.0f".format(t.pinchRatio * 100)}%) · ${st.depthSource}")
+                line("${if (side == Handedness.LEFT) "Left" else "Right"}: ${st.state} · ${st.gesture} · pinch ${"%.0f".format(st.pinchRatio * 100)}% of the palm (closes < ${"%.0f".format(t.pinchRatio * 100)}%) · ${st.depthSource}")
             }
             if (fovText.isNotEmpty()) line(fovText)
             message?.let { line(it) }

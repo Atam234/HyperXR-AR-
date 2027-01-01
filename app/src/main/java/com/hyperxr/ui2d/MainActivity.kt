@@ -79,10 +79,7 @@ class MainActivity : ComponentActivity() {
                 }
                 var booting by remember { mutableStateOf(!bootSplashPlayed && app.settings.current.graphics.bootAnimation) }
                 androidx.compose.foundation.layout.Box {
-                    // a new language redraws every text
-                    androidx.compose.runtime.key(settingsState.language) {
-                        if (settingsState.onboarding.wizardDone) Root(this@MainActivity) else SetupWizard(this@MainActivity)
-                    }
+                    if (settingsState.onboarding.wizardDone) Root(this@MainActivity) else SetupWizard(this@MainActivity)
                     if (booting) BootSplash { bootSplashPlayed = true; booting = false }
                 }
             }
@@ -236,7 +233,7 @@ private fun CrashBanner(a: MainActivity) {
                     }) { Text("Copiar") }
                     androidx.compose.material3.TextButton(onClick = {
                         val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, text)
-                        a.startActivity(android.content.Intent.createChooser(send, "Enviar relatório"))
+                        a.startActivity(android.content.Intent.createChooser(send, com.hyperxr.i18n.I18n.t("Enviar relatório")))
                     }) { Text("Compartilhar") }
                 }
             },

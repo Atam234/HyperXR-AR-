@@ -1,7 +1,7 @@
 {
   "id": "com.hyperxr.calendar",
-  "name": "Calendário",
-  "version": "1.0.0",
+  "name": "Calendar",
+  "version": "1.0.1",
   "sdk": 1,
   "mode": "window",
   "entry": "main.lua",

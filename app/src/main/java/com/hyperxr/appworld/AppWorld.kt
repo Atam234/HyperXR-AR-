@@ -473,7 +473,7 @@ class NotificationObject(world: AppWorld) : WorldObject(world, "notifications") 
         val text = when {
             !HxNotificationListener.enabled(world.activity()) -> "Notificações: permita o acesso (toque)"
             list.isEmpty() -> "Sem notificações"
-            else -> "${list.size} notificaç${if (list.size == 1) "ão" else "ões"} · ${list.first().appLabel}: ${list.first().title}"
+            else -> "${if (list.size == 1) "1 notificação" else "${list.size} notificações"} · ${list.first().appLabel}: ${list.first().title}"
         }
         world.label(text, at(0f, 0.2f + n * 0.008f, 0f), 0.026f)
     }

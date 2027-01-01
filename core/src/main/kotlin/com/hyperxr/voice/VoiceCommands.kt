@@ -26,7 +26,7 @@ sealed class VoiceCommand {
 }
 
 /**
- * Turns Portuguese speech (as the recognizer wrote it) into a launcher command. Works on the
+ * Turns English or Portuguese speech (as the recognizer wrote it) into a launcher command. Works on the
  * normalised text (lower case, no accents), tolerates fillers ("por favor", "o", "a") and finds
  * apps and environments by the closest name, so "abre o youtubi" still opens YouTube.
  */
@@ -44,6 +44,7 @@ object VoiceCommands {
         val t = normalize(heard)
         val w = t.split(' ').filter { it.isNotEmpty() }
         if (w.isEmpty()) return VoiceCommand.Unknown(heard)
+        english(t, apps, environments, workspaces)?.let { return it }
         fun has(vararg k: String) = k.any { key -> if (' ' in key) t.contains(key) else key in w }
         fun after(vararg verbs: String): String? {
             for (v in verbs) { val i = w.indexOf(v); if (i >= 0) return strip(w.drop(i + 1)).ifEmpty { null } }
@@ -80,6 +81,41 @@ object VoiceCommands {
         val target = after("abrir", "abre", "abra", "iniciar", "inicia", "jogar", "joga", "tocar", "toca") ?: if (w.size <= 3) strip(w) else null
         if (target != null) closest(target, apps)?.let { return VoiceCommand.OpenApp(it.id, it.name) }
         return VoiceCommand.Unknown(heard)
+    }
+
+    private const val POLITE = "^(?:please |can you |could you |ok |okay |hey )*"
+    private fun rx(p: String) = Regex("$POLITE(?:$p)(?: please| now)*$")
+    private val EN_WINDOWS = "(?: all)?(?: of)?(?: the| my)? windows?"
+    private val EN_FIXED = listOf(
+        rx("(?:show |open )?(?:the )?(?:real world|reality window)") to VoiceCommand.RealityWindow,
+        rx("(?:re ?)?cent(?:er|re)(?: the| my)?(?: view)?") to VoiceCommand.Recenter,
+        rx("(?:stop|end|finish)(?: the)?(?: screen)? recording") to VoiceCommand.Record(false),
+        rx("(?:start )?record(?:ing)?(?: the| my)?(?: screen)?") to VoiceCommand.Record(true),
+        rx("(?:take )?(?:a )?(?:screenshot|screen shot|capture|photo|picture)(?: the screen)?") to VoiceCommand.Capture,
+        rx("close$EN_WINDOWS|close everything") to VoiceCommand.CloseWindows,
+        rx("(?:hide|minimi[sz]e)$EN_WINDOWS") to VoiceCommand.HideWindows,
+        rx("(?:show|restore)$EN_WINDOWS") to VoiceCommand.ShowWindows,
+        rx("(?:switch to )?(?:the )?(?:hyper|dock) (?:mode|interface)") to VoiceCommand.SetMode(true),
+        rx("(?:switch to )?(?:the )?(?:meta|new) (?:mode|interface)") to VoiceCommand.SetMode(false),
+        rx("(?:open |show )?(?:the |my )?library") to VoiceCommand.Library,
+        rx("(?:dim|darken)(?: the| my)?(?: background| camera| room)?|darker") to VoiceCommand.Background("dim"),
+        rx("(?:show |turn on )?(?:the )?(?:camera|mixed reality|passthrough)") to VoiceCommand.Background("camera"),
+    )
+    private val EN_SAVE = rx("save(?: this| my| the)?(?: as)?(?: a)? (?:workspace|space)(?: as| called)?(?: (.+?))?")
+    private val EN_SPACE = rx("(?:open|load)(?: my| the)? (?:workspace|space)(?: called)? (.+?)")
+    private val EN_PLACE = rx("(?:change |set |switch |use |open )?(?:the )?(?:environment|background|scene)(?: to)? (.+?)")
+    private val EN_SEARCH = Regex("$POLITE(?:search|google|look up|find)(?: the web)?(?: for)? (.+)$")
+    private val EN_OPEN = rx("(?:open|launch|start|play|run)(?: up)?(?: the| my)? (.+?)(?: app)?")
+
+    /** The whole sentence has to be an English command; null leaves it to the Portuguese words. */
+    private fun english(t: String, apps: List<Named>, environments: List<Named>, workspaces: List<String>): VoiceCommand? {
+        EN_FIXED.firstOrNull { it.first.matches(t) }?.let { return it.second }
+        EN_SAVE.matchEntire(t)?.let { return VoiceCommand.SaveWorkspace(it.groupValues[1].ifEmpty { "space" }) }
+        EN_SPACE.matchEntire(t)?.let { m -> return VoiceCommand.OpenWorkspace(closest(m.groupValues[1], workspaces.map { Named(it, it) })?.id ?: m.groupValues[1]) }
+        EN_PLACE.matchEntire(t)?.let { m -> closest(m.groupValues[1], environments)?.let { return VoiceCommand.Background(it.id) } }
+        EN_SEARCH.matchEntire(t)?.let { return VoiceCommand.Search(it.groupValues[1]) }
+        EN_OPEN.matchEntire(t)?.let { m -> closest(m.groupValues[1], apps)?.let { return VoiceCommand.OpenApp(it.id, it.name) } }
+        return null
     }
 
     /** Best name match: exact/contains first, then edit distance relative to length (≤ 40%). */

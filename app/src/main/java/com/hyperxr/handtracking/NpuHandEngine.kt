@@ -107,7 +107,7 @@ class NpuHandEngine(private val context: Context) : HandEngine {
         }
         for ((label, name) in tries) {
             val step = "npuhands:${if (name == null) "CPU" else if (name.isEmpty()) "NNAPI" else "NPU:$name"}"
-            if (com.hyperxr.diagnostics.NativeCrashGuard.blocked(step)) continue
+            if (com.hyperxr.diagnostics.NativeCrashGuard.blockedModel(step, accelerator = name != null)) continue
             try {
                 val (d, l) = com.hyperxr.diagnostics.NativeCrashGuard.run(step) {
                     val d = build(det, name, "palm")

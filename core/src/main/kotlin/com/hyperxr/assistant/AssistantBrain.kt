@@ -1,5 +1,6 @@
 package com.hyperxr.assistant
 
+import com.hyperxr.i18n.I18n
 import com.hyperxr.voice.VoiceCommand
 import com.hyperxr.voice.VoiceCommands
 import com.hyperxr.voice.VoiceCommands.Named
@@ -56,18 +57,24 @@ object AssistantBrain {
         "ipd" to "50-80 mm", "fov" to "70-120 graus", "volume" to "0-100",
     )
 
+    private val EN_SPEED = arrayOf("smooth", "slow", "stutter", "hot", "heat", "batter", "performance", "fast")
+
+    /** The settings' names as the model sees them; [alias] reads them back. */
+    private fun englishKey(key: String) = when (key) { "toque_direto" -> "direct_touch"; "escala_render" -> "render_scale"; else -> key }
+
     /** Words that must appear in a request before the assistant may change each setting. */
     private val SETTING_WORDS = mapOf(
-        "hand_tracking" to arrayOf("mao", "maos", "hand", "tracking", "rastre"),
-        "toque_direto" to arrayOf("toque", "touch", "dedo", "encost"),
-        "fps" to arrayOf("fps", "fluid", "trav", "lent", "lag", "quent", "esquent", "bateria", "desempenho", "rapid", "suave"),
-        "escala_render" to arrayOf("render", "escala", "fluid", "trav", "lent", "lag", "quent", "esquent", "bateria", "desempenho", "qualidade", "nitid", "resolu", "borrad", "rapid", "suave"),
-        "ipd" to arrayOf("ipd", "olho", "dupl", "lente", "embac"),
-        "fov" to arrayOf("fov", "campo", "visao", "zoom"),
-        "volume" to arrayOf("volume", "som", "alto", "baixo", "audio"),
+        "hand_tracking" to arrayOf("mao", "maos", "hand", "tracking", "rastre", "track"),
+        "toque_direto" to arrayOf("toque", "touch", "dedo", "encost", "finger"),
+        "fps" to arrayOf("fps", "fluid", "trav", "lent", "lag", "quent", "esquent", "bateria", "desempenho", "rapid", "suave", *EN_SPEED),
+        "escala_render" to arrayOf("render", "escala", "fluid", "trav", "lent", "lag", "quent", "esquent", "bateria", "desempenho", "qualidade", "nitid", "resolu", "borrad", "rapid", "suave", "quality", "sharp", "blur", *EN_SPEED),
+        "ipd" to arrayOf("ipd", "olho", "dupl", "lente", "embac", "eye", "lens", "double", "blur"),
+        "fov" to arrayOf("fov", "campo", "visao", "zoom", "field", "view"),
+        "volume" to arrayOf("volume", "som", "alto", "baixo", "audio", "sound", "loud", "quiet", "mute"),
     )
 
-    private val QUESTION_START = setOf("como", "qual", "quais", "quanto", "quanta", "quantos", "quantas", "quando", "onde", "quem", "porque", "oque", "explica", "explique", "explicar")
+    private val QUESTION_START = setOf("como", "qual", "quais", "quanto", "quanta", "quantos", "quantas", "quando", "onde", "quem", "porque", "oque", "explica", "explique", "explicar",
+        "how", "what", "whats", "which", "why", "who", "where", "when", "is", "are", "does", "explain", "tell")
 
     /** "como faço…", "o que é…", "qual a bateria?": answered with words, never with actions. */
     fun isQuestion(text: String): Boolean {
@@ -83,34 +90,34 @@ object AssistantBrain {
         val topics = AssistantKnowledge.relevant(question, if (compact) 2 else 4)
         val apps = pickApps(s.apps, question, if (compact) 12 else 30)
         return buildString {
-            appendLine("Você é o assistente do HyperMagic, sistema de realidade virtual e mista para celular num óculos VR Box. Fale português do Brasil, curto e direto.")
-            appendLine("Responda SÓ com JSON: {\"resposta\":\"texto ao usuário\",\"acoes\":[...]}")
-            appendLine("Perguntas e problemas: explique os passos com base em SOBRE O HYPERXR e no ESTADO, sem inventar, e use \"acoes\":[].")
-            appendLine("Ações (só quando o pedido mandar fazer algo):")
-            appendLine("abrir_app:nome · pesquisar:texto · fundo:camera|escurecer|ambiente · modo:dock|new · recentralizar · capturar · fechar_janelas · esconder_janelas · mostrar_janelas · biblioteca · mundo_real · gravar_tela · parar_gravacao · salvar_espaco:nome · abrir_espaco:nome · ajuste:nome=valor")
-            appendLine("Ajustes: " + SETTINGS.entries.joinToString(" ") { "${it.key}(${it.value})" })
+            appendLine("You are the assistant of HyperMagic, a virtual and mixed reality system for a phone in a VR Box viewer. Answer in English, short and direct.")
+            appendLine("Reply ONLY with JSON: {\"response\":\"text for the user\",\"actions\":[...]}")
+            appendLine("Questions and problems: explain the steps from ABOUT HYPERMAGIC and STATE NOW, invent nothing, and use \"actions\":[].")
+            appendLine("Actions (only when the request asks to do something):")
+            appendLine("open_app:name · search:text · background:camera|dim|environment · mode:hyper|meta · recenter · capture · close_windows · hide_windows · show_windows · library · real_world · record_screen · stop_recording · save_space:name · open_space:name · setting:name=value")
+            appendLine("Settings: " + SETTINGS.entries.joinToString(" ") { "${englishKey(it.key)}(${if (it.value == "sim|nao") "yes|no" else it.value.replace("graus", "degrees")})" })
             appendLine()
-            appendLine("ESTADO AGORA")
-            appendLine("Modo: ${s.xrMode} · Rastreamento: ${s.tracking} · Mãos: ${s.hands.ifEmpty { "-" }}")
-            appendLine("Fundo: ${s.background} · Launcher: ${s.launcherMode} · Bateria: ${s.battery.ifEmpty { "?" }} · Hora: ${s.time}")
-            appendLine("Janelas: " + (if (s.windows.isEmpty()) "nenhuma" else s.windows.joinToString(", ")) + if (s.windowsHidden) " (ocultas)" else "")
+            appendLine("STATE NOW")
+            appendLine("Mode: ${I18n.t(s.xrMode)} · Tracking: ${I18n.t(s.tracking)} · Hands: ${I18n.t(s.hands).ifEmpty { "-" }}")
+            appendLine("Background: ${s.background} · Launcher: ${s.launcherMode} · Battery: ${I18n.t(s.battery).ifEmpty { "?" }} · Time: ${s.time}")
+            appendLine("Windows: " + (if (s.windows.isEmpty()) "none" else s.windows.joinToString(", ")) + if (s.windowsHidden) " (hidden)" else "")
             appendLine("Apps: " + apps.joinToString(", ") { it.name })
-            appendLine("Ambientes: " + s.environments.take(8).joinToString(", ") { it.name })
-            appendLine("Espaços salvos: " + s.workspaces.take(8).joinToString(", ").ifEmpty { "nenhum" })
-            appendLine("Joy-Cons: " + s.joyCons.joinToString(", ").ifEmpty { "nenhum" })
-            appendLine("Ajustes: " + s.settings.entries.joinToString(" ") { "${it.key}=${it.value}" })
+            appendLine("Environments: " + s.environments.take(8).joinToString(", ") { it.name })
+            appendLine("Saved spaces: " + s.workspaces.take(8).joinToString(", ").ifEmpty { "none" })
+            appendLine("Joy-Cons: " + s.joyCons.joinToString(", ").ifEmpty { "none" })
+            appendLine("Settings: " + s.settings.entries.joinToString(" ") { "${englishKey(it.key)}=${when (it.value) { "sim" -> "yes"; "nao" -> "no"; else -> it.value }}" })
             if (topics.isNotEmpty()) {
                 appendLine()
-                appendLine("SOBRE O HYPERXR")
-                topics.forEach { appendLine("- " + it.text) }
+                appendLine("ABOUT HYPERMAGIC")
+                topics.forEach { appendLine("- " + I18n.t(it.text)) }
             }
             appendLine()
-            appendLine("Exemplo: \"abre o youtube e escurece\" → {\"resposta\":\"Abrindo o YouTube e escurecendo.\",\"acoes\":[\"abrir_app:YouTube\",\"fundo:escurecer\"]}")
-            appendLine("Exemplo: \"o que é o modo dock?\" → {\"resposta\":\"No modo dock as janelas ficam lado a lado sobre a barra de tarefas.\",\"acoes\":[]}")
-            appendLine("Exemplo: \"a imagem tá dupla\" → {\"resposta\":\"Ajuste o IPD em Configurações 2D > Gráficos até a imagem ficar única.\",\"acoes\":[]}")
-            if (!compact) for ((q, a) in history.takeLast(2)) appendLine("Antes: \"$q\" → \"$a\"")
+            appendLine("Example: \"open youtube and dim the background\" → {\"response\":\"Opening YouTube and dimming.\",\"actions\":[\"open_app:YouTube\",\"background:dim\"]}")
+            appendLine("Example: \"what is the hyper interface?\" → {\"response\":\"The windows sit side by side above the dock.\",\"actions\":[]}")
+            appendLine("Example: \"I see double\" → {\"response\":\"Adjust the IPD in 2D settings > Graphics until you see a single image.\",\"actions\":[]}")
+            if (!compact) for ((q, a) in history.takeLast(2)) appendLine("Before: \"$q\" → \"$a\"")
             appendLine()
-            append("Pedido: ").append(question)
+            append("Request: ").append(question)
         }
     }
 
@@ -153,7 +160,7 @@ object AssistantBrain {
     fun fastPath(request: String, s: RuntimeSnapshot): VoiceCommand? {
         if (isQuestion(request)) return null
         val w = VoiceCommands.normalize(request).split(' ')
-        if (w.size > 6 || "e" in w.drop(1)) return null
+        if (w.size > 6 || w.drop(1).any { it == "e" || it == "and" || it == "then" }) return null
         return rules(request, s)
     }
 
@@ -216,25 +223,25 @@ object AssistantBrain {
         // "hand_tracking:nao" (a setting written as the action) and other spellings models use
         alias(name)?.let { return setting("$it=$arg") }
         return when (name) {
-            "abrir_app", "abrir", "app" -> VoiceCommands.closest(arg, s.apps)?.let { VoiceCommand.OpenApp(it.id, it.name) }
-            "pesquisar", "buscar" -> arg.takeIf { it.isNotEmpty() }?.let { VoiceCommand.Search(it) }
-            "fundo", "ambiente" -> when (VoiceCommands.normalize(arg)) {
-                "camera", "passthrough", "realidade mista" -> VoiceCommand.Background("camera")
+            "open_app", "open", "abrir_app", "abrir", "app" -> VoiceCommands.closest(arg, s.apps)?.let { VoiceCommand.OpenApp(it.id, it.name) }
+            "search", "pesquisar", "buscar" -> arg.takeIf { it.isNotEmpty() }?.let { VoiceCommand.Search(it) }
+            "background", "environment", "fundo", "ambiente" -> when (VoiceCommands.normalize(arg)) {
+                "camera", "passthrough", "realidade mista", "mixed reality" -> VoiceCommand.Background("camera")
                 "escurecer", "escuro", "dim" -> VoiceCommand.Background("dim")
                 else -> VoiceCommands.closest(arg, s.environments)?.let { VoiceCommand.Background(it.id) }
             }
-            "modo" -> when (VoiceCommands.normalize(arg)) { "hyper", "dock" -> VoiceCommand.SetMode(true); "meta", "new", "novo" -> VoiceCommand.SetMode(false); else -> null }
-            "recentralizar" -> VoiceCommand.Recenter
-            "capturar" -> VoiceCommand.Capture
-            "fechar_janelas" -> VoiceCommand.CloseWindows
-            "esconder_janelas" -> VoiceCommand.HideWindows
-            "mostrar_janelas" -> VoiceCommand.ShowWindows
-            "biblioteca" -> VoiceCommand.Library
-            "mundo_real" -> VoiceCommand.RealityWindow
-            "gravar_tela", "gravar" -> VoiceCommand.Record(true)
-            "parar_gravacao" -> VoiceCommand.Record(false)
-            "salvar_espaco" -> VoiceCommand.SaveWorkspace(arg.ifEmpty { "espaço" })
-            "abrir_espaco" -> VoiceCommands.closest(arg, s.workspaces.map { Named(it, it) })?.let { VoiceCommand.OpenWorkspace(it.id) }
+            "mode", "modo" -> when (VoiceCommands.normalize(arg)) { "hyper", "dock" -> VoiceCommand.SetMode(true); "meta", "new", "novo" -> VoiceCommand.SetMode(false); else -> null }
+            "recenter", "recentralizar" -> VoiceCommand.Recenter
+            "capture", "capturar" -> VoiceCommand.Capture
+            "close_windows", "fechar_janelas" -> VoiceCommand.CloseWindows
+            "hide_windows", "esconder_janelas" -> VoiceCommand.HideWindows
+            "show_windows", "mostrar_janelas" -> VoiceCommand.ShowWindows
+            "library", "biblioteca" -> VoiceCommand.Library
+            "real_world", "mundo_real" -> VoiceCommand.RealityWindow
+            "record_screen", "record", "gravar_tela", "gravar" -> VoiceCommand.Record(true)
+            "stop_recording", "parar_gravacao" -> VoiceCommand.Record(false)
+            "save_space", "salvar_espaco" -> VoiceCommand.SaveWorkspace(arg.ifEmpty { "space" })
+            "open_space", "abrir_espaco" -> VoiceCommands.closest(arg, s.workspaces.map { Named(it, it) })?.let { VoiceCommand.OpenWorkspace(it.id) }
             "ajuste", "ajustes", "configurar", "setting" -> setting(arg)
             else -> null
         }
@@ -254,8 +261,8 @@ object AssistantBrain {
         val raw = arg.substringAfter('=', "").trim().lowercase().replace(',', '.')
         val value = when (key) {
             "hand_tracking", "toque_direto" -> when (VoiceCommands.normalize(raw)) {
-                "sim", "ligar", "ligado", "on", "true", "1" -> "sim"
-                "nao", "desligar", "desligado", "off", "false", "0" -> "nao"
+                "yes", "sim", "ligar", "ligado", "on", "true", "1" -> "sim"
+                "no", "nao", "desligar", "desligado", "off", "false", "0" -> "nao"
                 else -> return null
             }
             else -> {
@@ -275,13 +282,13 @@ object AssistantBrain {
         fun said(vararg stems: String) = w.any { word -> stems.any { word.startsWith(it) } }
         return actions.filter { a ->
             when (a) {
-                VoiceCommand.CloseWindows -> said("fech", "limp")
-                VoiceCommand.HideWindows -> said("escond", "minimiz", "ocult")
-                is VoiceCommand.OpenWorkspace -> said("espac", "workspace")
-                is VoiceCommand.SaveWorkspace -> said("salv", "guard") && said("espac", "workspace")
-                is VoiceCommand.SetMode -> said("modo", "hyper", "meta")
-                VoiceCommand.Capture -> said("captur", "print", "foto", "screenshot")
-                is VoiceCommand.Record -> said("grav")
+                VoiceCommand.CloseWindows -> said("fech", "limp", "clos", "clear")
+                VoiceCommand.HideWindows -> said("escond", "minimi", "ocult", "hid")
+                is VoiceCommand.OpenWorkspace -> said("espac", "workspace", "space")
+                is VoiceCommand.SaveWorkspace -> said("salv", "guard", "sav") && said("espac", "workspace", "space")
+                is VoiceCommand.SetMode -> said("modo", "mode", "interface", "hyper", "meta")
+                VoiceCommand.Capture -> said("captur", "print", "foto", "photo", "picture", "screen")
+                is VoiceCommand.Record -> said("grav", "record")
                 is VoiceCommand.Setting -> said(*SETTING_WORDS.getValue(a.key))
                 else -> true
             }

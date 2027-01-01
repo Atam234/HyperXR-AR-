@@ -1,5 +1,6 @@
 package com.hyperxr.assistant
 
+import com.hyperxr.i18n.I18n
 import com.hyperxr.voice.VoiceCommands
 
 /**
@@ -72,11 +73,20 @@ object AssistantKnowledge {
             "Assistente: IA que roda no próprio celular (Qwen 2.5, offline depois de baixar). Fale pelo botão Voz (reconhecimento do Google) ou digite no painel Assistente."),
     )
 
+    private val COMMON = setOf("the", "and", "for", "with", "how", "what", "can", "does", "you", "your", "this", "that", "are", "from", "when", "not", "have", "why", "where")
+
     /** Up to [n] topics sharing the most words with [question] (accents and case ignored). */
     fun relevant(question: String, n: Int = 3): List<Topic> {
         val words = VoiceCommands.normalize(question).split(' ').filter { it.length > 2 }.toSet()
         if (words.isEmpty()) return emptyList()
-        return topics.map { t -> t to t.keys.count { k -> VoiceCommands.normalize(k).let { nk -> words.any { w -> w == nk || (nk.length > 4 && w.startsWith(nk.take(5))) } } } }
+        val asked = words - COMMON
+        return topics.map { t ->
+            // the Portuguese keys, and for English questions the words of the English text
+            val keys = t.keys.map(VoiceCommands::normalize)
+            val english = VoiceCommands.normalize(I18n.t(t.text)).split(' ').filter { it.length > 2 }.toSet() - keys.toSet()
+            val byKey = keys.count { k -> words.any { w -> w == k || (k.length > 4 && w.startsWith(k.take(5))) } }
+            t to if (I18n.language == "pt") byKey else byKey + asked.count { it in english }
+        }
             .filter { it.second > 0 }.sortedByDescending { it.second }.take(n).map { it.first }
     }
 }

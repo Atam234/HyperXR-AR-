@@ -40,9 +40,10 @@ class HyperConnectServer(private val context: Context) {
         val my = ++generation
         thread = Thread({
             while (running && generation == my) {
-                val adapter = context.getSystemService(BluetoothManager::class.java)?.adapter
-                if (adapter == null || !adapter.isEnabled) { status = "Bluetooth desligado"; sleep(2000); continue }
                 try {
+                    // inside the try: without the Bluetooth permission even isEnabled may throw
+                    val adapter = context.getSystemService(BluetoothManager::class.java)?.adapter
+                    if (adapter == null || !adapter.isEnabled) { status = "Bluetooth desligado"; sleep(2000); continue }
                     status = "Esperando o celular controle"
                     val s = adapter.listenUsingInsecureRfcommWithServiceRecord(HyperConnectProtocol.SERVICE_NAME, UUID.fromString(HyperConnectProtocol.SERVICE_UUID))
                     server = s

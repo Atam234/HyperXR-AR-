@@ -226,8 +226,11 @@ class BrowserWindow(
             override fun onExternalResponse(session: GeckoSession, response: WebResponse) = download(response)
         }
         s.textInput.setDelegate(object : GeckoSession.TextInputDelegate {
-            override fun showSoftInput(session: GeckoSession) { inputConnection = null; onKeyboardRequest?.invoke() }
-            override fun restartInput(session: GeckoSession, reason: Int) { inputConnection = null }
+            override fun showSoftInput(session: GeckoSession) { inputConnection = null; keyboardAskedAt = android.os.SystemClock.uptimeMillis(); onKeyboardRequest?.invoke() }
+            override fun restartInput(session: GeckoSession, reason: Int) {
+                inputConnection = null
+                if (reason == GeckoSession.TextInputDelegate.RESTART_REASON_FOCUS) fieldFocusedAt = android.os.SystemClock.uptimeMillis()
+            }
         })
         s.permissionDelegate = object : GeckoSession.PermissionDelegate {
             override fun onContentPermissionRequest(session: GeckoSession, perm: GeckoSession.PermissionDelegate.ContentPermission): GeckoResult<Int> {
@@ -239,6 +242,7 @@ class BrowserWindow(
             }
         }
         s.promptDelegate = prompts
+        PageBridge.attach(runtime, s)
     }
 
     private fun recover(tab: Tab) {
@@ -321,6 +325,13 @@ class BrowserWindow(
         }
     }
 
+    /** When a text field last took the focus, and when the page last asked for the keyboard (just before it). */
+    @Volatile private var fieldFocusedAt = 0L
+    @Volatile private var keyboardAskedAt = 0L
+    /** Text sent before this is lost. A field that already had the focus only asks for the keyboard. */
+    override fun fieldReady(tapMs: Long) = fieldFocusedAt >= tapMs ||
+        (keyboardAskedAt >= tapMs && android.os.SystemClock.uptimeMillis() - keyboardAskedAt > 1500)
+
     private fun connection(): InputConnection? {
         inputConnection?.let { return it }
         val s = active?.session ?: return null
@@ -343,6 +354,11 @@ class BrowserWindow(
             s.textInput.onKeyDown(keyCode, KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0, 0, KeyCharacterMap.VIRTUAL_KEYBOARD, 0))
             s.textInput.onKeyUp(keyCode, KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0, 0, KeyCharacterMap.VIRTUAL_KEYBOARD, 0))
         }
+    }
+
+    override val hasPage: Boolean get() = true
+    override fun findOnPage(query: org.json.JSONObject, done: (org.json.JSONObject?) -> Unit) {
+        activity.runOnUiThread { active?.let { PageBridge.ask(it.session, query, done) } ?: done(null) }
     }
 
     override fun scroll(deltaPx: Float) {

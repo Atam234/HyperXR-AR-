@@ -61,7 +61,7 @@ public class LoginHelper {
                     finish(activity, token);
                     return;
                 }
-                throw new IOException("O código expirou. Tente de novo.");
+                throw new IOException("The code expired. Try again.");
             } catch (Exception e) {
                 Logger.getInstance().appendToLog("MicrosoftLogin | " + e);
                 error = e.getMessage();
@@ -91,7 +91,7 @@ public class LoginHelper {
 
     private static MinecraftAccount finish(Activity activity, JSONObject token) throws Exception {
         MinecraftAccount acc = new Msa(activity).performLogin(token.getString("access_token"));
-        if (acc == null) throw new IOException("A conta Xbox não respondeu.");
+        if (acc == null) throw new IOException("The Xbox account did not answer.");
         File accounts = new File(activity.getFilesDir(), "accounts");
         accounts.mkdirs();
         GsonUtils.objectToJsonFile(new File(accounts, acc.uuid + ".json").getAbsolutePath(), acc);

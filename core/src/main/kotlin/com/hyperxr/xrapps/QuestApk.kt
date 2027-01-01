@@ -170,7 +170,7 @@ object QuestApk {
         if (questOnly.isNotEmpty()) wont("Precisa de ${questOnly.joinToString()}, que só existe dentro do sistema do Quest: o jogo fecha assim que abre")
         val otherMissing = missingLibs - questOnly.toSet()
         if (otherMissing.isNotEmpty()) reasons += "Pede bibliotecas que não vêm no APK nem são públicas no Android (${otherMissing.joinToString()}): se o celular não as tiver, o jogo fecha ao abrir"
-        if (questApp || picoApp || platformSdk) wont("Feito para " + (if (picoApp && !questApp) "Pico" else "Quest") + ": o HyperMagic não roda nem corrige jogos desses óculos")
+        if (questApp || picoApp || platformSdk) wont("Feito para ${if (picoApp && !questApp) "Pico" else "Quest"}: o HyperMagic não roda nem corrige jogos desses óculos")
         if (abi == null && abis.isNotEmpty()) wont("Bibliotecas só para ${abis.joinToString()}; este celular não as carrega")
         when (xrApi) {
             XrApi.VRAPI -> wont("Usa a VrApi da Meta (Gear VR / Quest antigo): o HyperMagic roda só OpenXR")

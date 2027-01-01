@@ -69,7 +69,7 @@ class ControllerActivity : Activity(), SensorEventListener {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) showDevices()
-        else message("O HyperConnect precisa da permissão de Bluetooth para falar com o HyperMagic.")
+        else message("HyperConnect needs the Bluetooth permission to talk to HyperMagic.")
     }
 
     // ------------------------------------------------------------------ choose the HyperXR phone
@@ -79,17 +79,17 @@ class ControllerActivity : Activity(), SensorEventListener {
     @SuppressLint("MissingPermission")
     private fun showDevices() {
         val bt = getSystemService(BluetoothManager::class.java)?.adapter
-        if (bt == null) { message("Este celular não tem Bluetooth."); return }
-        if (!bt.isEnabled) { message("Ligue o Bluetooth e abra o HyperConnect de novo."); return }
+        if (bt == null) { message("This phone has no Bluetooth."); return }
+        if (!bt.isEnabled) { message("Turn on Bluetooth and open HyperConnect again."); return }
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(48, 72, 48, 48) }
         col.addView(text("HyperConnect", 26f, true))
-        col.addView(text("Este celular vira o controle do HyperMagic. No celular do HyperMagic, deixe \"HyperConnect\" ligado em Ajustes > Mãos e controles. " +
-            "Os dois precisam estar pareados nas configurações de Bluetooth. Escolha o celular do HyperMagic:", 16f, false))
+        col.addView(text("This phone becomes HyperMagic's controller. On the HyperMagic phone, keep \"HyperConnect\" on in Settings > Hands and controllers. " +
+            "The two must be paired in the Bluetooth settings. Choose the HyperMagic phone:", 16f, false))
         val devices = bt.bondedDevices.orEmpty().sortedBy { it.name ?: "" }
-        if (devices.isEmpty()) col.addView(text("Nenhum aparelho pareado. Pareie com o celular do HyperMagic nas configurações de Bluetooth.", 16f, false))
+        if (devices.isEmpty()) col.addView(text("No paired device. Pair with the HyperMagic phone in the Bluetooth settings.", 16f, false))
         val last = getPreferences(0).getString("last", null)
         for (d in devices.sortedByDescending { it.address == last }) col.addView(Button(this).apply {
-            text = (d.name ?: d.address) + if (d.address == last) "  (último usado)" else ""
+            text = (d.name ?: d.address) + if (d.address == last) "  (last used)" else ""
             isAllCaps = false
             setOnClickListener { connect(d) }
         })
@@ -103,7 +103,7 @@ class ControllerActivity : Activity(), SensorEventListener {
 
     @SuppressLint("MissingPermission")
     private fun connect(d: BluetoothDevice) {
-        message("Conectando a ${d.name ?: d.address}...")
+        message("Connecting to ${d.name ?: d.address}...")
         Thread {
             try {
                 // a running discovery slows the connection down; stopping it needs BLUETOOTH_SCAN on
@@ -118,7 +118,7 @@ class ControllerActivity : Activity(), SensorEventListener {
                 ui.post { showController(); startStreaming(s) }
             } catch (t: Throwable) {
                 ui.post {
-                    message("Não conectou: ${t.message}\n\nConfira se o HyperMagic está aberto no outro celular com o HyperConnect ligado.")
+                    message("Did not connect: ${t.message}\n\nCheck that HyperMagic is open on the other phone with HyperConnect on.")
                     ui.postDelayed({ showDevices() }, 3500)
                 }
             }
@@ -135,7 +135,7 @@ class ControllerActivity : Activity(), SensorEventListener {
     private fun typingBar(): View {
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(24, 8, 24, 8); visibility = View.GONE }
         val edit = android.widget.EditText(this).apply {
-            hint = "Digite aqui: vai para o campo aberto no HyperMagic"
+            hint = "Type here: it goes to the open field in HyperMagic"
             setTextColor(Color.WHITE); setHintTextColor(Color.rgb(140, 142, 150)); isSingleLine = true
             imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEND
             addTextChangedListener(object : android.text.TextWatcher {
@@ -153,7 +153,7 @@ class ControllerActivity : Activity(), SensorEventListener {
         }
         typing = edit
         row.addView(edit, LinearLayout.LayoutParams(0, -2, 1f))
-        row.addView(Button(this).apply { text = "Fechar"; isAllCaps = false; setOnClickListener { showTyping(false) } })
+        row.addView(Button(this).apply { text = "Close"; isAllCaps = false; setOnClickListener { showTyping(false) } })
         return row
     }
 
@@ -174,16 +174,16 @@ class ControllerActivity : Activity(), SensorEventListener {
         val pad = Pad()
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(BG) }
         col.addView(typingBar(), LinearLayout.LayoutParams(-1, -2))
-        col.addView(text("Conectado a $deviceName. Segure como um controle remoto, tela para cima. Segure HOME para centralizar.", 14f, false).apply { setPadding(36, 24, 36, 8) },
+        col.addView(text("Connected to $deviceName. Hold it like a remote control, screen up. Hold HOME to centre.", 14f, false).apply { setPadding(36, 24, 36, 8) },
             LinearLayout.LayoutParams(-1, -2))
         col.addView(pad, LinearLayout.LayoutParams(-1, 0, 3f))
         fun row(vararg b: Pair<String, Int>) = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             for ((label, bit) in b) addView(HoldButton(label, bit), LinearLayout.LayoutParams(0, -1, 1f))
         }
-        col.addView(row("Voltar" to P.BACK, "Home" to P.HOME, "Menu" to P.MENU), LinearLayout.LayoutParams(-1, 0, 0.9f))
-        col.addView(Button(this).apply { text = "Teclado"; isAllCaps = false; setOnClickListener { showTyping(true) } }, LinearLayout.LayoutParams(-1, -2))
-        col.addView(row("Grip" to P.GRIP, "Gatilho" to P.TRIGGER), LinearLayout.LayoutParams(-1, 0, 1.3f))
+        col.addView(row("Back" to P.BACK, "Home" to P.HOME, "Menu" to P.MENU), LinearLayout.LayoutParams(-1, 0, 0.9f))
+        col.addView(Button(this).apply { text = "Keyboard"; isAllCaps = false; setOnClickListener { showTyping(true) } }, LinearLayout.LayoutParams(-1, -2))
+        col.addView(row("Grip" to P.GRIP, "Trigger" to P.TRIGGER), LinearLayout.LayoutParams(-1, 0, 1.3f))
         setContentView(col)
         window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_FULLSCREEN
     }
@@ -226,7 +226,7 @@ class ControllerActivity : Activity(), SensorEventListener {
 
     private fun disconnected() {
         stopStreaming()
-        message("A conexão caiu. Voltando para a lista...")
+        message("The connection dropped. Going back to the list...")
         ui.postDelayed({ showDevices() }, 1500)
     }
 
@@ -283,7 +283,7 @@ class ControllerActivity : Activity(), SensorEventListener {
             r.set(24f, 16f, width - 24f, height - 16f)
             c.drawRoundRect(r, 48f, 48f, bg)
             if (touching) c.drawCircle(r.left + touchX * r.width(), r.top + touchY * r.height(), 36f, dot)
-            else c.drawText("Touchpad: arraste para rolar, toque para clicar", width / 2f, height / 2f, label)
+            else c.drawText("Touchpad: drag to scroll, tap to click", width / 2f, height / 2f, label)
         }
 
         @SuppressLint("ClickableViewAccessibility")

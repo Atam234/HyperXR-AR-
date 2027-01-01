@@ -67,16 +67,16 @@ class MainActivity : ComponentActivity() {
 
     private val pick = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isEmpty()) return@registerForActivityResult
-        busy = "Lendo ${uris.size} arquivo(s)…"
+        busy = "Reading ${uris.size} file(s)…"
         io.execute {
             for (u in uris) {
                 val r = runCatching { Patching.import(this, u) }
                 runOnUiThread {
                     r.onSuccess { new -> items.removeAll { it.report.packageName == new.report.packageName }; items += new; items.sortBy { VrServicesPatcher.installOrder(it.report.role) } }
-                        .onFailure { busy = "Não deu para ler: ${it.message}" }
+                        .onFailure { busy = "Could not read: ${it.message}" }
                 }
             }
-            runOnUiThread { if (busy.startsWith("Lendo")) busy = "" }
+            runOnUiThread { if (busy.startsWith("Reading")) busy = "" }
         }
     }
 
@@ -98,14 +98,14 @@ class MainActivity : ComponentActivity() {
     fun pickFiles() = pick.launch(arrayOf("*/*"))
 
     fun patchAndInstall(item: Imported) {
-        busy = "Corrigindo ${item.name}…"
+        busy = "Fixing ${item.name}…"
         io.execute {
             try {
                 Patching.patchAndSign(this, item)
-                runOnUiThread { busy = "Instalando ${item.report.packageName}…" }
+                runOnUiThread { busy = "Installing ${item.report.packageName}…" }
                 Patching.installPreferShizuku(this, item.patched!!) { ok, msg -> runOnUiThread { item.status = msg; busy = ""; refresh++ } }
             } catch (t: Throwable) {
-                runOnUiThread { item.status = "Falhou: ${t.message}"; busy = ""; refresh++ }
+                runOnUiThread { item.status = "Failed: ${t.message}"; busy = ""; refresh++ }
             }
         }
     }
@@ -123,18 +123,18 @@ class MainActivity : ComponentActivity() {
 
     /** Clears the log, opens one of the VR apps, waits and captures the crash + filtered lines. */
     fun captureLog(pkgToOpen: String?) {
-        if (shizukuState() != ShizukuState.READY) { log = "Shizuku não está pronto: instale e permita o HyperDreamed nele, depois tente de novo."; return }
-        busy = "Capturando log…"; log = ""
+        if (shizukuState() != ShizukuState.READY) { log = "Shizuku is not ready: install it and allow HyperDreamed in it, then try again."; return }
+        busy = "Capturing the log…"; log = ""
         ShizukuLog.withService(this) { svc ->
-            if (svc == null) { runOnUiThread { busy = ""; log = "Não deu para falar com o Shizuku." }; return@withService }
+            if (svc == null) { runOnUiThread { busy = ""; log = "Could not talk to Shizuku." }; return@withService }
             io.execute {
                 runCatching {
                     svc.clearLog()
                     if (pkgToOpen != null) { svc.launch(pkgToOpen); Thread.sleep(6500) } else Thread.sleep(500)
                     val vrPkgs = "com.google.vr.vrcore,com.google.android.vr.home,com.google.android.vr.inputmethod"
                     svc.dump(vrPkgs, 12000)
-                }.onSuccess { out -> runOnUiThread { log = out.ifBlank { "Nada no log. Abra o Daydream até ele fechar e capture de novo." }; busy = "" } }
-                    .onFailure { runOnUiThread { log = "Erro: ${it.message}"; busy = "" } }
+                }.onSuccess { out -> runOnUiThread { log = out.ifBlank { "Nothing in the log. Open Daydream until it closes and capture again." }; busy = "" } }
+                    .onFailure { runOnUiThread { log = "Error: ${it.message}"; busy = "" } }
             }
         }
     }
@@ -146,7 +146,7 @@ class MainActivity : ComponentActivity() {
 
     fun shareLog() {
         startActivity(android.content.Intent.createChooser(
-            android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, log), "Compartilhar log"))
+            android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, log), "Share log"))
     }
 
     fun hasBtPermissions(): Boolean = Build.VERSION.SDK_INT < 31 ||
@@ -177,10 +177,10 @@ private fun Screen(a: MainActivity) {
     Column(Modifier.fillMaxSize()) {
         Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 28.dp, bottom = 8.dp)) {
             Text("HyperDreamed", fontSize = 28.sp, fontWeight = FontWeight.Bold, color = Color.White)
-            Text("Daydream em celulares que nunca foram Daydream, do Android 11 ao 16", fontSize = 14.sp, color = Dim)
+            Text("Daydream on phones that never were Daydream phones, Android 11 to 16", fontSize = 14.sp, color = Dim)
         }
         TabRow(selectedTabIndex = tab, containerColor = Color.Transparent) {
-            listOf("Patcher", "Controle", "Log", "Celular").forEachIndexed { i, t -> Tab(selected = tab == i, onClick = { tab = i }, text = { Text(t) }) }
+            listOf("Patcher", "Controller", "Log", "Phone").forEachIndexed { i, t -> Tab(selected = tab == i, onClick = { tab = i }, text = { Text(t) }) }
         }
         when (tab) {
             0 -> PatcherTab(a)
@@ -208,13 +208,13 @@ private fun Line(text: String, color: Color = Dim) = Text(text, fontSize = 14.sp
 private fun PatcherTab(a: MainActivity) {
     @Suppress("UNUSED_VARIABLE") val r = a.refresh
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
-        Section("Como funciona") {
-            Line("1. Traga os SEUS arquivos (APK, APKM, XAPK ou APKS) do Daydream e dos Serviços do Google para RV. O HyperDreamed não baixa nem distribui apps do Google.")
-            Line("2. Se a versão original estiver instalada, desinstale antes: o app corrigido tem outra assinatura.")
-            Line("3. Corrija e instale os Serviços para RV primeiro, depois o Daydream. Corrija também os jogos Daydream que você tiver, para eles aceitarem os Serviços corrigidos.")
-            Line("4. Sem controle Daydream? Use outro celular com o HyperDreamed na aba Controle.")
+        Section("How it works") {
+            Line("1. Bring YOUR OWN files (APK, APKM, XAPK or APKS) of Daydream and Google VR Services. HyperDreamed does not download or distribute Google apps.")
+            Line("2. If the original version is installed, uninstall it first: the fixed app has a different signature.")
+            Line("3. Fix and install VR Services first, then Daydream. Also fix the Daydream games you have, so that they accept the fixed Services.")
+            Line("4. No Daydream controller? Use another phone with HyperDreamed in the Controller tab.")
         }
-        Button(onClick = { a.pickFiles() }, modifier = Modifier.fillMaxWidth()) { Text("Escolher arquivos") }
+        Button(onClick = { a.pickFiles() }, modifier = Modifier.fillMaxWidth()) { Text("Choose files") }
         if (a.busy.isNotEmpty()) Line(a.busy, MaterialTheme.colorScheme.primary)
         Spacer(Modifier.height(12.dp))
         for (item in a.items) {
@@ -224,19 +224,19 @@ private fun PatcherTab(a: MainActivity) {
                 Line("${item.name} · ${rep.packageName} ${rep.versionName}")
                 when (installed) {
                     Patching.Signer.OTHER -> {
-                        Line("A versão original está instalada: desinstale antes de instalar a corrigida.", Color(0xFFFFC46B))
-                        OutlinedButton(onClick = { a.uninstallOriginal(rep.packageName) }) { Text("Desinstalar a original") }
+                        Line("The original version is installed: uninstall it before installing the fixed one.", Color(0xFFFFC46B))
+                        OutlinedButton(onClick = { a.uninstallOriginal(rep.packageName) }) { Text("Uninstall the original") }
                     }
-                    Patching.Signer.THIS_PHONE -> Line("A versão corrigida já está instalada.", Color(0xFF7BE0A0))
+                    Patching.Signer.THIS_PHONE -> Line("The fixed version is already installed.", Color(0xFF7BE0A0))
                     Patching.Signer.NOT_INSTALLED -> {}
                 }
-                if (rep.changes.isEmpty()) Line("Nada a corrigir encontrado.")
+                if (rep.changes.isEmpty()) Line("Nothing to fix was found.")
                 rep.changes.forEach { Line("• $it", Color(0xFFDDE6F5)) }
                 rep.warnings.forEach { Line("! $it", Color(0xFFFFC46B)) }
                 rep.blockers.forEach { Line("× $it", Color(0xFFFF7B7B)) }
-                if (item.status.isNotEmpty()) Line(item.status, if (item.status.startsWith("Instalado")) Color(0xFF7BE0A0) else Color(0xFFFF9B7B))
+                if (item.status.isNotEmpty()) Line(item.status, if (item.status.startsWith("Installed")) Color(0xFF7BE0A0) else Color(0xFFFF9B7B))
                 Button(onClick = { a.patchAndInstall(item) }, enabled = a.busy.isEmpty() && rep.blockers.isEmpty() && installed != Patching.Signer.OTHER) {
-                    Text(if (installed == Patching.Signer.THIS_PHONE) "Corrigir e reinstalar" else "Corrigir e instalar")
+                    Text(if (installed == Patching.Signer.THIS_PHONE) "Fix and reinstall" else "Fix and install")
                 }
             }
         }
@@ -252,21 +252,21 @@ private fun ControllerTab(a: MainActivity) {
     Column(Modifier.fillMaxSize().padding(16.dp)) {
         if (!e.running) {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                Section("Este celular vira um controle Daydream") {
-                    Line("Use no celular que NÃO está no óculos. Segure-o como o controle: em pé, tela para cima, a parte de cima apontando para a frente.")
-                    Line("No celular do óculos, abra o Daydream e pareie um controle: ele aparece como \"Daydream controller\".")
-                    Line("Tela: touchpad em cima, botões embaixo. Volume + e - do celular são os do controle. Segure Home para recentralizar.")
+                Section("This phone becomes a Daydream controller") {
+                    Line("Use it on the phone that is NOT in the headset. Hold it like the controller: lengthwise, screen up, the top pointing forward.")
+                    Line("On the headset phone, open Daydream and pair a controller: it appears as \"Daydream controller\".")
+                    Line("Screen: touchpad at the top, buttons below. The phone's volume + and - are the controller's. Hold Home to recentre.")
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) { Line("Usar o nome \"Daydream controller\" no Bluetooth", Color.White); Line("Volta ao nome original ao parar") }
+                        Column(Modifier.weight(1f)) { Line("Use the name \"Daydream controller\" in Bluetooth", Color.White); Line("Goes back to the original name when stopped") }
                         Switch(checked = rename, onCheckedChange = { rename = it })
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) { Line("Tocar no touchpad também clica", Color.White) }
+                        Column(Modifier.weight(1f)) { Line("Tapping the touchpad also clicks", Color.White) }
                         Switch(checked = tapClicks, onCheckedChange = { tapClicks = it })
                     }
                     e.unsupported()?.let { Line(it, Color(0xFFFF9B7B)) }
-                    if (!a.hasBtPermissions()) Button(onClick = { a.askBt() }) { Text("Permitir Bluetooth") }
-                    else Button(onClick = { e.start(rename)?.let { msg -> a.busy = msg } ?: a.keepScreenOn(true); a.refresh++ }) { Text("Começar a emular") }
+                    if (!a.hasBtPermissions()) Button(onClick = { a.askBt() }) { Text("Allow Bluetooth") }
+                    else Button(onClick = { e.start(rename)?.let { msg -> a.busy = msg } ?: a.keepScreenOn(true); a.refresh++ }) { Text("Start emulating") }
                     if (a.busy.isNotEmpty()) Line(a.busy, Color(0xFFFF9B7B))
                 }
             }
@@ -293,12 +293,12 @@ private fun ControllerTab(a: MainActivity) {
                 }, contentAlignment = Alignment.Center) { Text("Touchpad", color = Dim) }
             Spacer(Modifier.height(14.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                HoldButton("Clique", Modifier.weight(1f)) { e.button(DaydreamBle.CLICK, it) }
+                HoldButton("Click", Modifier.weight(1f)) { e.button(DaydreamBle.CLICK, it) }
                 HoldButton("App", Modifier.weight(1f)) { e.button(DaydreamBle.APP, it) }
                 HoldButton("Home", Modifier.weight(1f)) { e.button(DaydreamBle.HOME, it) }
             }
             Spacer(Modifier.height(14.dp))
-            OutlinedButton(onClick = { e.stop(); a.keepScreenOn(false); a.refresh++ }, modifier = Modifier.fillMaxWidth()) { Text("Parar") }
+            OutlinedButton(onClick = { e.stop(); a.keepScreenOn(false); a.refresh++ }, modifier = Modifier.fillMaxWidth()) { Text("Stop") }
         }
     }
 }
@@ -324,30 +324,30 @@ private fun LogTab(a: MainActivity) {
     @Suppress("UNUSED_VARIABLE") val r = a.refresh
     val st = a.shizukuState()
     Column(Modifier.fillMaxSize().padding(16.dp)) {
-        Section("Log automático (Shizuku)") {
-            Line("O HyperDreamed não consegue ler o erro de outro app sozinho. Com o Shizuku (que roda como shell) ele lê o log do sistema, captura a queda do Daydream e você me manda o texto. O Shizuku também passa a instalar e desinstalar sem telas de confirmação.")
+        Section("Automatic log (Shizuku)") {
+            Line("HyperDreamed cannot read another app's error by itself. With Shizuku (which runs as shell) it reads the system log, captures the Daydream crash and you send me the text. Shizuku also installs and uninstalls without confirmation screens.")
             when (st) {
-                ShizukuState.NOT_INSTALLED -> Line("Shizuku não instalado. Instale o app Shizuku (Play Store) e inicie-o (por ADB sem fio ou root).", Color(0xFFFFC46B))
-                ShizukuState.NOT_RUNNING -> Line("Shizuku instalado mas parado. Abra o Shizuku e inicie o serviço.", Color(0xFFFFC46B))
-                ShizukuState.NO_PERMISSION -> Button(onClick = { a.askShizuku() }) { Text("Permitir o HyperDreamed no Shizuku") }
-                ShizukuState.READY -> Line("Shizuku pronto.", Color(0xFF7BE0A0))
+                ShizukuState.NOT_INSTALLED -> Line("Shizuku is not installed. Install the Shizuku app (Play Store) and start it (over wireless ADB or root).", Color(0xFFFFC46B))
+                ShizukuState.NOT_RUNNING -> Line("Shizuku is installed but stopped. Open Shizuku and start the service.", Color(0xFFFFC46B))
+                ShizukuState.NO_PERMISSION -> Button(onClick = { a.askShizuku() }) { Text("Allow HyperDreamed in Shizuku") }
+                ShizukuState.READY -> Line("Shizuku ready.", Color(0xFF7BE0A0))
             }
         }
         if (st == ShizukuState.READY) {
-            Section("Capturar a queda") {
-                Line("Toque no botão: ele limpa o log, abre o Daydream, espera alguns segundos (encaixe no óculos ou deixe abrir) e traz o que apareceu, inclusive o erro fatal.")
+            Section("Capture the crash") {
+                Line("Tap the button: it clears the log, opens Daydream, waits a few seconds (put it in the headset or let it open) and brings what appeared, including the fatal error.")
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { a.captureLog("com.google.android.vr.home") }, enabled = a.busy.isEmpty()) { Text("Abrir Daydream e capturar") }
-                    OutlinedButton(onClick = { a.captureLog(VrServicesPatcher.VR_SERVICES) }, enabled = a.busy.isEmpty()) { Text("Serviço para RV") }
+                    Button(onClick = { a.captureLog("com.google.android.vr.home") }, enabled = a.busy.isEmpty()) { Text("Open Daydream and capture") }
+                    OutlinedButton(onClick = { a.captureLog(VrServicesPatcher.VR_SERVICES) }, enabled = a.busy.isEmpty()) { Text("VR Services") }
                 }
-                OutlinedButton(onClick = { a.captureLog(null) }, enabled = a.busy.isEmpty()) { Text("Só capturar o log atual (sem abrir nada)") }
+                OutlinedButton(onClick = { a.captureLog(null) }, enabled = a.busy.isEmpty()) { Text("Only capture the current log (without opening anything)") }
                 if (a.busy.isNotEmpty()) Line(a.busy, MaterialTheme.colorScheme.primary)
             }
         }
         if (a.log.isNotEmpty()) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { a.copyLog() }, modifier = Modifier.weight(1f)) { Text("Copiar") }
-                Button(onClick = { a.shareLog() }, modifier = Modifier.weight(1f)) { Text("Compartilhar") }
+                Button(onClick = { a.copyLog() }, modifier = Modifier.weight(1f)) { Text("Copy") }
+                Button(onClick = { a.shareLog() }, modifier = Modifier.weight(1f)) { Text("Share") }
             }
             Spacer(Modifier.height(8.dp))
             Box(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(14.dp)).background(Color(0xFF0A0E18)).padding(10.dp).verticalScroll(rememberScrollState())) {
@@ -367,26 +367,26 @@ private fun PhoneTab(a: MainActivity) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
         Section("Android") {
             Line("Android $androidName (${Build.MANUFACTURER} ${Build.MODEL})", Color.White)
-            Line(if (sdk in 30..36) "Versão coberta pelo HyperDreamed." else if (sdk < 30) "Anterior ao Android 11: o Daydream original costuma funcionar sem correção onde era suportado." else "Versão mais nova que o Android 16: pode funcionar, não foi considerada.")
+            Line(if (sdk in 30..36) "Version covered by HyperDreamed." else if (sdk < 30) "Older than Android 11: the original Daydream usually works without fixes where it was supported." else "Newer than Android 16: it may work, but was not considered.")
             val vrMode = VrServicesPatcher.VR_FEATURES.filter { pm.hasSystemFeature(it) }
-            Line(if (vrMode.isEmpty()) "Sem modo VR do Android (normal fora dos celulares Daydream): o patch faz o Daydream seguir sem ele." else "Modo VR do Android presente: ${vrMode.joinToString()}")
-            Line(if (sm.getDefaultSensor(Sensor.TYPE_GYROSCOPE) != null) "Giroscópio: sim" else "Giroscópio: não — o rastreamento da cabeça no Daydream fica ruim ou não funciona", Color(0xFFDDE6F5))
-            Line(if (Build.SUPPORTED_64_BIT_ABIS.isNotEmpty() && Build.SUPPORTED_32_BIT_ABIS.isEmpty()) "Só executa 64 bits: apps Daydream só 32 bits não rodam aqui" else "Executa apps 32 e 64 bits", Color(0xFFDDE6F5))
+            Line(if (vrMode.isEmpty()) "No Android VR mode (normal outside Daydream phones): the patch makes Daydream go on without it." else "Android VR mode present: ${vrMode.joinToString()}")
+            Line(if (sm.getDefaultSensor(Sensor.TYPE_GYROSCOPE) != null) "Gyroscope: yes" else "Gyroscope: no — head tracking in Daydream is poor or does not work", Color(0xFFDDE6F5))
+            Line(if (Build.SUPPORTED_64_BIT_ABIS.isNotEmpty() && Build.SUPPORTED_32_BIT_ABIS.isEmpty()) "Runs 64-bit only: 32-bit-only Daydream apps do not run here" else "Runs 32 and 64-bit apps", Color(0xFFDDE6F5))
         }
-        Section("Apps do Google para RV") {
-            for ((pkg, label) in listOf(VrServicesPatcher.VR_SERVICES to "Serviços do Google para RV", VrServicesPatcher.DAYDREAM_HOME to "Daydream", VrServicesPatcher.VR_KEYBOARD to "Teclado de RV")) {
+        Section("Google VR apps") {
+            for ((pkg, label) in listOf(VrServicesPatcher.VR_SERVICES to "Google VR Services", VrServicesPatcher.DAYDREAM_HOME to "Daydream", VrServicesPatcher.VR_KEYBOARD to "VR keyboard")) {
                 val v = Patching.installedVersion(a, pkg)
                 val who = when (Patching.signer(a, pkg)) {
-                    Patching.Signer.NOT_INSTALLED -> "não instalado"
-                    Patching.Signer.THIS_PHONE -> "corrigido pelo HyperDreamed ($v)"
-                    Patching.Signer.OTHER -> if (v?.endsWith("-hyperxr") == true) "HyperMagic Daydream ($v) — substitui os Serviços para RV" else "original ($v)"
+                    Patching.Signer.NOT_INSTALLED -> "not installed"
+                    Patching.Signer.THIS_PHONE -> "fixed by HyperDreamed ($v)"
+                    Patching.Signer.OTHER -> if (v?.endsWith("-hyperxr") == true) "HyperMagic Daydream ($v) — replaces VR Services" else "original ($v)"
                 }
                 Line("$label: $who", Color(0xFFDDE6F5))
             }
         }
-        Section("Controle por outro celular") {
+        Section("Controller on another phone") {
             val e = a.emulator
-            Line(e.unsupported() ?: "Este celular pode virar um controle Daydream (Bluetooth LE periférico).", Color(0xFFDDE6F5))
+            Line(e.unsupported() ?: "This phone can become a Daydream controller (Bluetooth LE peripheral).", Color(0xFFDDE6F5))
         }
     }
 }
