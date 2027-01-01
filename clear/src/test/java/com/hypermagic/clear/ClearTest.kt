@@ -424,4 +424,15 @@ class ClearTest {
         assertTrue("$n", n in 180..200)
         val r = Recline(); r.settle(com.hyperxr.math.Quat.fromAxisAngle(1f, 0f, 0f, 1.3f)); assertTrue(r.lying)
     }
+
+    @Test fun aWarmPhoneDoesLess() {
+        assertEquals(0, Heat.level(36f, 0, 0)); assertEquals(1, Heat.level(39f, 0, 0)); assertEquals(2, Heat.level(42f, 0, 1)); assertEquals(3, Heat.level(46f, 0, 2))
+        // does not go back and forth
+        assertEquals(2, Heat.level(41f, 0, 2)); assertEquals(1, Heat.level(40.4f, 0, 2)); assertEquals(1, Heat.level(38f, 0, 1)); assertEquals(0, Heat.level(37.4f, 0, 1))
+        // Android's own word counts too, also where the battery tells nothing
+        assertEquals(0, Heat.level(0f, 1, 0)); assertEquals(2, Heat.level(0f, 3, 0)); assertEquals(3, Heat.level(30f, 6, 0))
+        // a hand in use is followed as before; an empty picture is searched about half as often, and less when warm
+        assertEquals(50L, Hands.pause(100, true, 0, false, 0)); assertEquals(200L, Hands.pause(100, false, 2, false, 0))
+        assertEquals(400L, Hands.pause(100, false, 9, false, 0)); assertEquals(800L, Hands.pause(100, false, 9, false, 1)); assertEquals(100L, Hands.pause(100, true, 0, false, 1))
+    }
 }

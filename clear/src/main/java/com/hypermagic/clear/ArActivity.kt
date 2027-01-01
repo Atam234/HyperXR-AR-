@@ -122,6 +122,7 @@ class ArActivity : Activity() {
             preserveEGLContextOnPause = true
             setRenderer(renderer)
             if (light) renderer.quality = 1
+            renderer.even = light
             // one picture of the room, one drawing: even steps, and no work for the same picture twice
             // drawn once its own rotation is measured, not guessed; if that takes too long, without
             val meet = Meet()
@@ -184,9 +185,27 @@ class ArActivity : Activity() {
     }
     /** Off: the camera picture is not searched for a hand at all. */
     private fun setHands(on: Boolean) {
-        prefs.hands = on; hands.on = on; eye.show(view < 2 || on); touchAt = null; met = false; drawHome(); bar()
+        prefs.hands = on; hands.on = on; eye.show(view < 2 || seeks); touchAt = null; met = false; drawHome(); bar()
         say(if (on) "Hands on. Point, then tap with the finger. Swipe to scroll" else "Hands off. Use the headset button")
     }
+    private val heat by lazy { Heat(this) }; private var heatAt = 0L
+    /** The phone became warmer or cooler: does less, and says what rests. */
+    private fun cool() {
+        val l = heat.level; val rested = hands.heat >= 2
+        Log.i(TAG, "heat ${heat.now}, level $l")
+        hands.heat = l; renderer.saving = l >= 2; eye.show(view < 2 || seeks)
+        window.attributes = window.attributes.apply {
+            // the light of the screen is a good part of the warmth; never brighter than it was
+            screenBrightness = if (l < 2) WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                else minOf(0.5f, runCatching { android.provider.Settings.System.getInt(contentResolver, android.provider.Settings.System.SCREEN_BRIGHTNESS) / 255f }.getOrDefault(0.5f)).coerceAtLeast(0.1f)
+        }
+        val plug = if (heat.charging) " Unplug the charger." else ""
+        if (l == 3) say("The phone is too hot. Stop for some minutes.$plug")
+        else if (l == 2 && !rested) say((if (hands.on) "The phone is hot. Hands rest until it cools down." else "The phone is hot. The screen is darker until it cools down.") + plug)
+        else if (l < 2 && rested) say("The phone is cooler" + if (hands.on) ". Hands work again" else "")
+    }
+    /** A hand is looked for, so the camera picture is needed for it. */
+    private val seeks get() = hands.on && hands.heat < 2
     private var beats = 0
     /** Draws by the clock while the camera gives no pictures. */
     private val beat = object : Runnable {
@@ -198,13 +217,14 @@ class ArActivity : Activity() {
             val cm = hands.distance * 100
             if (!met && placing.done && note.isEmpty() && cm > 0) { met = true; say("Hand at %.0f cm. Point, then tap with the finger".format(cm)) }
             if (page.app != null && ++beats % 15 == 0) headset.again()
+            if (SystemClock.uptimeMillis() - heatAt > 10_000) { heatAt = SystemClock.uptimeMillis(); if (heat.look()) cool() }
             ui.postDelayed(this, 200)
         }
     }
 
     private fun surfaces(c: SurfaceTexture, p: List<SurfaceTexture>, m: SurfaceTexture) {
         cameraTexture = c; pageTextures = p; wins.forEach { it.page.attach(p[it.slot]) }; movie.attach(m)
-        if (resumed) { eye.stop(); eye.start(c, view < 2 || hands.on) }
+        if (resumed) { eye.stop(); eye.start(c, view < 2 || seeks) }
     }
 
     override fun onResume() {
@@ -216,7 +236,7 @@ class ArActivity : Activity() {
         if (placing.done && head.byCamera && head.frames > 0) { head.lose(); returned = SystemClock.uptimeMillis() } else { placing = Placing(); ahead() }
         head.start(); gl.onResume(); ui.removeCallbacks(beat); beat.run(); page.resume(); headset.start(); knock.start()
         ui.postDelayed({ if (resumed && headset.connected && note.isEmpty()) say("Headset connected. Tap the headset, or press its button") }, 4000)
-        cameraTexture?.let { eye.start(it, view < 2 || hands.on) }
+        cameraTexture?.let { eye.start(it, view < 2 || seeks) }
         ui.postDelayed({ eye.error?.let { say(it) } }, 6000)
         lastUsed = SystemClock.uptimeMillis()
     }
@@ -229,6 +249,7 @@ class ArActivity : Activity() {
     private fun report() {
         prefs.report = "Taps on the headset: $knocks (strongest %.1f, ${knock.readings} readings)\n".format(knock.finder.peak) +
             "Headset button: ${headset.count}, last: ${headset.heard}, connected: ${if (headset.connected) "yes" else "no"}\n" +
+            "Battery: %.0f to %.0f degrees, heat ${heat.level}, charging: ${if (heat.charging) "yes" else "no"}\n".format(heat.first, heat.most) +
             "Turned: camera %.0f, sensor %.0f degrees, not matched ${head.unmatched} (${head.gapMs} ms)\n".format(head.byPicture, head.bySensor) +
             "Skin in sight: %.0f%%, light: $light, quality ${renderer.quality}${if (renderer.even) " even" else ""}\n".format(eye.skinShare * 100) +
             "Hand: ${if (hands.on) "on" else "off"}, looked ${hands.looks} times, seen ${hands.found}, used ${hands.acts}, %.0f ms each, at %.0f cm, depth sensor: ${if (eye.depthSensor) "yes" else "no"}\n".format(hands.costMs, hands.lastDistance * 100) +
@@ -258,6 +279,7 @@ class ArActivity : Activity() {
             val w = p.substringBeforeLast('@').split(' ', limit = 2)
             ui.postDelayed({ Log.i(TAG, "plan $p"); when (w[0]) { "press" -> press(w[1]); "hear" -> heard(w[1]); "tap" -> w[1].split(' ').let { page.tap(it[0].toFloat(), it[1].toFloat()) } } }, p.substringAfterLast('@').toLong() * 1000)
         }
+        if (i.hasExtra("heat")) { heat.pretend = i.getIntExtra("heat", 0).toFloat(); heatAt = 0L }
         i.getStringExtra("app")?.let { mode = Mode.PAGE; page.open(Phone.App("test", "Test", it)); bar() }
         i.getStringExtra("hand")?.let { hands.photo = android.graphics.BitmapFactory.decodeFile(it) }
         // "MIC@60;PRESS@120": what the headset sends, and after how many seconds
@@ -488,7 +510,7 @@ class ArActivity : Activity() {
         scene.progress = turn
         val busy = button != null || now - movedAt < 2500 || turn > 0f
         // with the hands on, the finger is the pointer: no dot in the way
-        cursor += ((if (busy && !hands.on && !(big && item == null)) 1f else 0f) - cursor) * (dt * 6f).coerceAtMost(1f); scene.cursor = cursor
+        cursor += ((if (busy && !seeks && !(big && item == null)) 1f else 0f) - cursor) * (dt * 6f).coerceAtMost(1f); scene.cursor = cursor
 
         // the bar steps back while something is watched
         val near = abs(turn(a - placeA)) < 0.62f * z && y < dock.area.top + 0.05f * z && y > dock.area.bottom - 0.15f * z
@@ -630,7 +652,7 @@ class ArActivity : Activity() {
         if (level == TRIM_MEMORY_RUNNING_LOW || level == TRIM_MEMORY_RUNNING_CRITICAL || level >= TRIM_MEMORY_MODERATE) wins.forEach { if (it !== cur) it.page.unload() }
     }
 
-    private fun setView(v: Int) { view = v; renderer.even = false; eye.show(v < 2 || hands.on); sky.show(if (v == 2) prefs.sky else Sky.NONE); if (v < 2) choosing = false; drawHome(); bar() }
+    private fun setView(v: Int) { view = v; renderer.even = light; eye.show(v < 2 || seeks); sky.show(if (v == 2) prefs.sky else Sky.NONE); if (v < 2) choosing = false; drawHome(); bar() }
     /** Another place around you; the choice stays open to try the next one. */
     private fun place(id: String) { prefs.sky = id; if (view == 2) { sky.show(id); bar() } else setView(2); if (choosing) drawPlaces() }
     private fun choose() { if (view != 2) setView(2); typing = false; listing = false; choosing = true; drawPlaces() }

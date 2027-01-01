@@ -59,6 +59,9 @@ class Renderer(private val scene: Scene, val sky: Sky, private val before: (Rend
     val camTurn = Quat()
     /** 2: everything, 1: no sharpening and a simpler camera picture, 0: one sample per pixel. */
     @Volatile var quality = 2
+    /** The phone is hot: as little work as possible, whatever [quality] says. */
+    @Volatile var saving = false
+    private val detail get() = if (saving) 0 else quality
 
     private var w = 0; private var h = 0
     private var mesh = 0; private var count = 0
@@ -160,7 +163,7 @@ class Renderer(private val scene: Scene, val sky: Sky, private val before: (Rend
         if (scene.camera && camera.has) {
             use(video, eye, camTurn, 0f)
             f("uFlat", 1f); glUniform4f(at("uArea"), 0f, 2 * camTanX, camTanY, -camTanY)
-            f("uLight", scene.light); f("uSoft", 0.05f); f("uAlpha", 1f); f("uSharp", 0f); f("uFine", if (quality == 2) 1f else 0f); f("uRound", 0f)
+            f("uLight", scene.light); f("uSoft", 0.05f); f("uAlpha", 1f); f("uSharp", 0f); f("uFine", if (detail == 2) 1f else 0f); f("uRound", 0f)
             cameraMatrix(); glUniformMatrix4fv(at("uTex"), 1, false, mat, 0)
             glUniform2f(at("uHalf"), camTanX, camTanY)
             glColorMask(true, true, true, false); draw(OES, camera.tex); glColorMask(true, true, true, true)
@@ -180,7 +183,7 @@ class Renderer(private val scene: Scene, val sky: Sky, private val before: (Rend
             val v = scene.views[if (front) scene.front else i]; if (!v.on || !ahead(v.area)) continue
             val s = if (v.stream < 0) movie else pages[v.stream]; if (!s.has) continue
             use(video, eye, q, scene.eyeShift); area(v.area)
-            f("uLight", if (front) 1f else 0.7f); f("uAlpha", scene.solid); f("uSoft", 0f); f("uSharp", if (quality == 2) 0.35f else 0f); f("uFine", if (quality >= 1) 1f else 0f); f("uRound", 0.02f / scene.zoom)
+            f("uLight", if (front) 1f else 0.7f); f("uAlpha", scene.solid); f("uSoft", 0f); f("uSharp", if (detail == 2) 0.35f else 0f); f("uFine", if (detail >= 1) 1f else 0f); f("uRound", 0.02f / scene.zoom)
             Matrix.multiplyMM(tmp, 0, s.m, 0, FLIP, 0)
             v.part.let { Matrix.translateM(tmp, 0, it[0], it[1], 0f); Matrix.scaleM(tmp, 0, it[2], it[3], 1f) }
             System.arraycopy(tmp, 0, mat, 0, 16); glUniformMatrix4fv(at("uTex"), 1, false, mat, 0)

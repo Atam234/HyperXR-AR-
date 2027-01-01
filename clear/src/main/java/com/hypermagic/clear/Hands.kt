@@ -63,6 +63,8 @@ class Hands(private val context: Context, private val head: Head, private val on
     @Volatile var rest = 0L
     /** Whether to look for a hand. */
     @Volatile var on = false; set(v) { if (field != v) { field = v; if (v) handler.post { try { model() } catch (t: Throwable) { fail(t) } } else rest() } }
+    /** The phone is hot, see [Heat]: 1 = look less often, 2 = not at all. */
+    @Volatile var heat = 0; set(v) { if (field != v) { field = v; if (v >= 2) rest() } }
     /** From the room to the windows, see [Recline]; replaced, never changed. */
     @Volatile var toWindows = Quat()
     /** Something with the colour of skin is in the picture. */
@@ -86,7 +88,7 @@ class Hands(private val context: Context, private val head: Head, private val on
 
     /** Takes a copy of the picture when it is time for another look. Camera thread. */
     fun offer(img: Image, tan: Float) {
-        if (!on || failed) return
+        if (!on || failed || heat >= 2) return
         if (seen || busy || near) follow(img, tan)
         // strong light takes the colour out of skin: a hand that was found is looked for anyway, and now and then any
         if (!near && !seen && palm == null && points == null && photo == null && SystemClock.uptimeMillis() - last < 1500) return
@@ -224,8 +226,15 @@ class Hands(private val context: Context, private val head: Head, private val on
         if (!logic.holding) palm = null
         else if (open) palm = Palm(x, y)
         // leaves at least as much time to everything else while there is no hand
-        nextAt = now + (if (open || logic.holding || touch.pointing) maxOf(20L, (now - t0) / 2) else ((now - t0) * 2).coerceIn(if (unsure) 600L else 130L, 700L)) + rest
+        nextAt = now + pause(now - t0, open || logic.holding || touch.pointing, misses, unsure, heat) + rest
         if (rest > 0) Log.i("ClearHands", "open $open in ${now - t0} ms, palm ${palm?.a} ${palm?.y}")
     }
 
+    companion object {
+        /** Time (ms) until the next look, after one that took [cost]: finding hands is what warms the phone most. [misses]: looks in a row without one. */
+        fun pause(cost: Long, busy: Boolean, misses: Int, unsure: Boolean, heat: Int): Long =
+            if (busy) maxOf(20L, if (heat > 0) cost else cost / 2)
+            else if (misses > 8) (cost * if (heat > 0) 8 else 4).coerceIn(if (unsure) 800L else 350L, if (heat > 0) 1500L else 900L)
+            else (cost * 2).coerceIn(if (unsure) 600L else 130L, 700L)
+    }
 }

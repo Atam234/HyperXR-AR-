@@ -46,6 +46,12 @@ still needs a developer account, a private signing key (see `clear/build.gradle.
 safety form and a review by Google, which can say no.
 
 
+## Heat
+
+`Heat` reads the battery's temperature and Android's thermal status every ten seconds. From 39 degrees hands are looked for less often; from 42 they rest,
+each pixel takes one sample and the screen is at most half bright; from 46 the user is told to stop. It goes back 1.5 degrees lower. On phones with 4 GB or less, backgrounds are drawn
+30 times a second from the start, and a picture without a hand is searched less often after a while.
+
 ## Lying down
 
 Windows stand on a cylinder around the user. While a window is moved (Move, or holding the headset's button) by someone who looks far up or
