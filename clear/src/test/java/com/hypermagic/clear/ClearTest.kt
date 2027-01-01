@@ -397,4 +397,31 @@ class ClearTest {
         assertEquals("removed apps are left out", listOf("Claude"), Phone.home(listOf("gone.app", "com.anthropic.claude")).map { it.name })
         val k = Keyboard.hello(); assertEquals(4376, k.size); assertEquals(11, k[0].toInt()); assertEquals(0x05, k[280].toInt()); assertEquals(0xC0.toByte(), k[280 + k[260] - 1])
     }
+
+    @Test fun aWindowCanBeMovedWhileLyingDown() {
+        fun q(yaw: Double, pitch: Double, roll: Double) = com.hyperxr.math.Quat.fromAxisAngle(0f, 1f, 0f, Math.toRadians(-yaw).toFloat())
+            .mul(com.hyperxr.math.Quat.fromAxisAngle(1f, 0f, 0f, Math.toRadians(pitch).toFloat())).mul(com.hyperxr.math.Quat.fromAxisAngle(0f, 0f, 1f, Math.toRadians(roll).toFloat()))
+        /** Where the look points on the cylinder, and how far the head is tilted against it. */
+        fun look(r: Recline, h: com.hyperxr.math.Quat): FloatArray { val l = r.base.conjugate().mul(h); val f = l.rotate(com.hyperxr.math.Vec3(0f, 0f, -1f)); val s = l.rotate(com.hyperxr.math.Vec3(1f, 0f, 0f))
+            return floatArrayOf(kotlin.math.atan2(f.x, -f.z), f.y / kotlin.math.hypot(f.x, f.z), s.y) }
+        val r = Recline(); r.settle(q(0.0, 5.0, 0.0)); assertFalse(r.lying)
+        var h = q(40.0, 10.0, 0.0); repeat(60) { r.follow(h, look(r, h)[0], 0.016f) }
+        assertEquals("sitting, nothing turns", 0f, r.base.angleTo(com.hyperxr.math.Quat()), 1e-3f)
+        // back, straight up, and on either side: always straight in front, and still at the same place beside the others
+        for ((p, roll) in listOf(60.0 to 0.0, 89.0 to 5.0, 100.0 to 0.0, 0.0 to 85.0, 10.0 to -85.0)) {
+            h = q(40.0, p, roll); repeat(90) { r.follow(h, look(r, h)[0], 0.016f) }
+            assertTrue(r.lying); look(r, h).let { assertEquals(Math.toRadians(40.0).toFloat(), it[0], 0.02f); assertEquals(0f, it[1], 0.02f); assertEquals(0f, it[2], 0.02f) }
+        }
+        // left there, it stays when the head turns
+        val left = r.base.copy(); r.lies(q(0.0, 50.0, 0.0)); assertEquals(0f, left.angleTo(r.base), 1e-4f)
+        // sitting up again: upright, where the look is
+        h = q(-30.0, 5.0, 0.0); val a = look(r, h)[0]; repeat(90) { r.follow(h, look(r, h)[0], 0.016f) }
+        assertFalse(r.lying); assertEquals(0f, kotlin.math.sin(a - look(r, h)[0]), 0.02f); assertEquals(1f, r.base.rotate(com.hyperxr.math.Vec3(0f, 1f, 0f)).y, 1e-3f)
+    }
+
+    @Test fun theWindowComesToSomeoneWhoLies() {
+        val p = Placing(); var n = 0; while (!p.update(1f, 1.3f, 0f, 16f)) n++
+        assertTrue("$n", n in 180..200)
+        val r = Recline(); r.settle(com.hyperxr.math.Quat.fromAxisAngle(1f, 0f, 0f, 1.3f)); assertTrue(r.lying)
+    }
 }

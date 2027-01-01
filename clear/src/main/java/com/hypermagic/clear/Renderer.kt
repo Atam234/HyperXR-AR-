@@ -16,7 +16,8 @@ import javax.microedition.khronos.opengles.GL10
 
 /** What to draw this frame; filled by [ArActivity] on the GL thread just before drawing. */
 class Scene {
-    val head = Quat()
+    /** The head as the windows see it, see [Recline]; [room]: in the room itself. */
+    val head = Quat(); val room = Quat()
     /** Magnifies everything the same, so the camera picture fills more of the view and windows still stick to the room. */
     var zoom = 1f
     var camera = false; var light = 1f
@@ -116,7 +117,7 @@ class Renderer(private val scene: Scene, val sky: Sky, private val before: (Rend
     private fun cutOut() {
         val s = scene.hand
         handOn = false
-        if (s == null || !scene.camera || !camera.has) return
+        if (s == null || !camera.has) return
         val gx = scene.handX; val gy = scene.handY
         box[0] = maxOf(s[0] + gx, -camTanX); box[1] = minOf(s[1] + gx, camTanX); box[2] = minOf(s[2] + gy, camTanY); box[3] = maxOf(s[3] + gy, -camTanY)
         if (box[1] - box[0] < 0.01f || box[2] - box[3] < 0.01f) return
@@ -127,7 +128,7 @@ class Renderer(private val scene: Scene, val sky: Sky, private val before: (Rend
             now = cut[i]; glUseProgram(now); matte.into(i)
             glUniform1i(at("uImage"), 0); glUniform1i(at("uSmall"), 1)
             if (i != 1) { handMatrix(); glUniformMatrix4fv(at("uTex"), 1, false, mat, 0) }
-            if (i == 0) { glUniform4f(at("uBox"), box[0], box[1], box[2], box[3]); glUniform2fv(at("uP"), 21, points, 0); f("uPalm", Matte.palm(points)) }
+            if (i == 0) { glUniform4f(at("uBox"), box[0], box[1], box[2], box[3]); glUniform2fv(at("uP"), 21, points, 0); f("uPalm", Matte.palm(points)); f("uOver", if (scene.camera) 0f else 1f) }
             if (i == 2) small(matte.soft)
             if (i == 1) draw(GL_TEXTURE_2D, matte.raw) else draw(OES, camera.tex)
         }
@@ -167,7 +168,7 @@ class Renderer(private val scene: Scene, val sky: Sky, private val before: (Rend
         if (place != 0) {
             use(around, eye, STILL, 0f)
             f("uFlat", 1f); glUniform4f(at("uArea"), 0f, 2 * SPAN, SPAN, -SPAN); 
-            matrix(scene.head, rot); glUniformMatrix3fv(at("uLook"), 1, false, rot, 0)
+            matrix(scene.room, rot); glUniformMatrix3fv(at("uLook"), 1, false, rot, 0)
             draw(GL_TEXTURE_CUBE_MAP, place)
         }
         glEnable(GL_BLEND); glBlendFuncSeparate(GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE)
@@ -201,9 +202,9 @@ class Renderer(private val scene: Scene, val sky: Sky, private val before: (Rend
             glBlendEquation(GL_FUNC_REVERSE_SUBTRACT); glBlendFuncSeparate(GL_DST_ALPHA, GL_ONE, GL_ZERO, GL_ONE)
             draw(GL_TEXTURE_2D, matte.soft)
             glBlendEquation(GL_FUNC_ADD); glBlendFuncSeparate(GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE)
-            use(skin, eye, camTurn, 0f); handArea(); f("uLight", scene.light)
-            // soft only where the box ends inside the picture
-            glUniform4f(at("uEdge"), if (box[0] > -camTanX) 1f else 0f, if (box[1] < camTanX) 1f else 0f, if (box[2] < camTanY) 1f else 0f, if (box[3] > -camTanY) 1f else 0f)
+            use(skin, eye, camTurn, 0f); handArea(); f("uLight", scene.light); f("uOver", if (scene.camera) 0f else 1f)
+            // soft only where the box ends inside the picture; over a background, where the picture ends too
+            if (!scene.camera) glUniform4f(at("uEdge"), 1f, 1f, 1f, 1f) else glUniform4f(at("uEdge"), if (box[0] > -camTanX) 1f else 0f, if (box[1] < camTanX) 1f else 0f, if (box[2] < camTanY) 1f else 0f, if (box[3] > -camTanY) 1f else 0f)
             handMatrix(); glUniformMatrix4fv(at("uTex"), 1, false, mat, 0)
             glUniform1i(at("uSmall"), 1); small(matte.fine); draw(OES, camera.tex)
         }

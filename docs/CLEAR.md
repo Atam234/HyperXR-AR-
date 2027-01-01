@@ -46,6 +46,14 @@ still needs a developer account, a private signing key (see `clear/build.gradle.
 safety form and a review by Google, which can say no.
 
 
+## Lying down
+
+Windows stand on a cylinder around the user. While a window is moved (Move, or holding the headset's button) by someone who looks far up or
+down or lies on a side, `Recline` turns that cylinder with the head, so the window is straight in front of the face; left there, it stays.
+Center, the start, and an open palm do the same at once. Sitting up, Move or Center puts it upright again.
+
+The hand is also cut out of the camera picture over a background (camera off), with a closer, darker edge; Hands off stops that and saves the work.
+
 ## Apps of the phone
 
 Any installed app can be shown, with the user's accounts, in an AR window: All my apps lists them, and up to five chosen ones have a button on Home (at first Gemini, Claude and ChatGPT). Android allows

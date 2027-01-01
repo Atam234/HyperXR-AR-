@@ -64,8 +64,8 @@ class Aim {
 }
 
 /**
- * The phone is put into the headset after Start: until the head is upright and still for a moment
- * the window stays in front of the face.
+ * The phone is put into the headset after Start: until the head is still for a moment the window stays in
+ * front of the face. Someone may lie down, but a phone that looks down still lies on a table.
  */
 class Placing {
     var done = false; private set
@@ -77,9 +77,10 @@ class Placing {
         if (done) return false
         totalMs += dtMs
         var turn = abs(yaw - this.yaw); if (turn > Math.PI) turn = 2 * Math.PI.toFloat() - turn
-        if (abs(pitch) > 0.6f || abs(roll) > 0.45f || turn > 0.06f || abs(pitch - this.pitch) > 0.06f) { this.yaw = yaw; this.pitch = pitch; stillMs = 0f }
+        val lies = pitch > 0.6f || abs(roll) > 0.45f
+        if (pitch < -0.6f || turn > 0.06f || abs(pitch - this.pitch) > 0.06f) { this.yaw = yaw; this.pitch = pitch; stillMs = 0f }
         else stillMs += dtMs
-        if (stillMs < 1200f && totalMs < 20_000f) return false
+        if (stillMs < (if (lies) 3000f else 1200f) && totalMs < 20_000f) return false
         done = true
         return true
     }

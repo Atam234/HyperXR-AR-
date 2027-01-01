@@ -65,7 +65,7 @@ uniform samplerExternalOES uImage;
 uniform mat4 uTex;
 uniform vec4 uBox;       // left, right, top, bottom
 uniform vec2 uP[21];
-uniform float uPalm;
+uniform float uPalm, uOver;
 out vec4 color;
 vec3 at(vec2 uv) { return texture(uImage, (uTex * vec4(clamp(uv, 0.001, 0.999), 0.0, 1.0)).xy).rgb; }
 float bone(vec2 p, vec2 a, vec2 b) { vec2 v = b - a, w = p - a; return length(w - v * clamp(dot(w, v) / max(dot(v, v), 1e-7), 0.0, 1.0)); }
@@ -78,7 +78,7 @@ void main() {
     for (int f = 0; f < 5; f++) for (int i = 1; i < 4; i++) d = min(d, bone(p, uP[f * 4 + i], uP[f * 4 + i + 1]));
     d = min(d, bone(p, uP[0], uP[0] + (uP[0] - uP[9]) * $ARM) * 0.62) / uPalm;
     // the bones never decide alone: they were found in an older picture
-    float core = 1.0 - smoothstep(0.05, 0.13, d), reach = 1.0 - smoothstep(0.27, 0.42, d);
+    float core = 1.0 - smoothstep(0.05, 0.13, d), reach = 1.0 - smoothstep(0.27 - 0.05 * uOver, 0.42 - 0.08 * uOver, d);   // over a background, scraps of the room show more
     float y = dot(m, vec3(0.299, 0.587, 0.114)), cr = 0.713 * (m.r - y), cb = 0.564 * (m.b - y);
     float a = smoothstep(0.018 - 0.010 * core, 0.040 - 0.016 * core, cr) * smoothstep(0.040 - 0.018 * core, 0.075 - 0.030 * core, cr - cb) * smoothstep(0.05, 0.12, y);
     a *= (1.0 - smoothstep(0.18, 0.24, cr)) * reach;   // redder than any skin: cloth, flowers
@@ -142,11 +142,21 @@ uniform sampler2D uSmall;
 uniform mat4 uTex;
 uniform float uLight;
 uniform vec4 uEdge;
+uniform float uOver;     // 1: nothing of the room is shown around the hand
 out vec4 color;
 void main() {
     vec4 e = mix(vec4(1.0), smoothstep(vec4(0.0), vec4(0.08), vec4(vUv.x, 1.0 - vUv.x, vUv.y, 1.0 - vUv.y)), uEdge);
     float a = texture(uSmall, vUv).r * e.x * e.y * e.z * e.w;
-    color = vec4(texture(uImage, (uTex * vec4(vUv, 0.0, 1.0)).xy).rgb * uLight * a, a);
+    vec3 c = texture(uImage, (uTex * vec4(vUv, 0.0, 1.0)).xy).rgb;
+    if (uOver > 0.5) {
+        // a rim of the room would shine on a background: the edge is taken further in, and turns round and dark like on a real finger
+        const float d = 1.6 / 448.0;
+        float n = (a * 2.0 + texture(uSmall, vUv + vec2(d, d)).r + texture(uSmall, vUv + vec2(-d, d)).r + texture(uSmall, vUv + vec2(d, -d)).r + texture(uSmall, vUv + vec2(-d, -d)).r) / 6.0;
+        a = smoothstep(0.55, 0.95, n) * e.x * e.y * e.z * e.w;
+        float s = texture(uSmall, vUv + 0.018).r + texture(uSmall, vUv - 0.018).r + texture(uSmall, vUv + vec2(0.018, -0.018)).r + texture(uSmall, vUv + vec2(-0.018, 0.018)).r;
+        c = mix(c, c * c * (3.0 - 2.0 * c), 0.35) * mix(0.76, 1.06, smoothstep(0.8, 4.0, s));
+    }
+    color = vec4(c * uLight * a, a);
 }"""
     }
 }

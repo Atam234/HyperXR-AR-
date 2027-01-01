@@ -63,8 +63,8 @@ class Hands(private val context: Context, private val head: Head, private val on
     @Volatile var rest = 0L
     /** Whether to look for a hand. */
     @Volatile var on = false; set(v) { if (field != v) { field = v; if (v) handler.post { try { model() } catch (t: Throwable) { fail(t) } } else rest() } }
-    /** The camera is not shown, so a hand could not be used: do not look for one. */
-    @Volatile var idle = false; set(v) { if (field != v) { field = v; if (v) rest() } }
+    /** From the room to the windows, see [Recline]; replaced, never changed. */
+    @Volatile var toWindows = Quat()
     /** Something with the colour of skin is in the picture. */
     @Volatile var near = false
 
@@ -86,7 +86,7 @@ class Hands(private val context: Context, private val head: Head, private val on
 
     /** Takes a copy of the picture when it is time for another look. Camera thread. */
     fun offer(img: Image, tan: Float) {
-        if (!on || idle || failed) return
+        if (!on || failed) return
         if (seen || busy || near) follow(img, tan)
         // strong light takes the colour out of skin: a hand that was found is looked for anyway, and now and then any
         if (!near && !seen && palm == null && points == null && photo == null && SystemClock.uptimeMillis() - last < 1500) return
@@ -96,6 +96,7 @@ class Hands(private val context: Context, private val head: Head, private val on
         // one bad picture must not end it: without this, no hand was ever looked for again
         try { copy(img, w, h) } catch (t: Throwable) { problem = "picture ${w}x$h ${img.planes.map { "${it.rowStride}/${it.pixelStride}/${it.buffer.limit()}" }}: $t"; Log.w("ClearHands", problem); nextAt = SystemClock.uptimeMillis() + 500; busy = false; return }
         if (!head.at(img.timestamp, at)) at.identity()
+        toWindows.mul(at.copy(), at)
         taken = img.timestamp
         if (!handler.post { try { look(w, h, tan) } catch (t: Throwable) { fail(t) } finally { busy = false } }) busy = false
     }
@@ -116,6 +117,7 @@ class Hands(private val context: Context, private val head: Head, private val on
         goneX = dx / w * 2 * tan; goneY = -dy / w * 2 * tan
         if (!one || pinched) { fa.reset(); fy.reset(); return@synchronized }
         if (!head.at(img.timestamp, pose)) pose.identity()
+        toWindows.mul(pose.copy(), pose)
         val v = pose.rotate(Vec3(((tipX + dx) / w - 0.5f) * 2 * tan, (0.5f * h - tipY - dy) / w * 2 * tan, -1f))
         val t = dt.coerceIn(0.01f, 0.2f)
         point = Palm(fa.filter(atan2(v.x, -v.z), t), fy.filter(v.y / hypot(v.x, v.z).coerceAtLeast(0.05f), t))
