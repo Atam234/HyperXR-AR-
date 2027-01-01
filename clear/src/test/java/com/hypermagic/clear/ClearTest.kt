@@ -348,14 +348,29 @@ class ClearTest {
         for (t in listOf("Open YouTube", "Search for new songs", "Pindutin mo ang close")) assertEquals(t, null, Desk.said(t))
     }
 
-    @Test fun theOutlineHoldsTheHandAndTheArm() {
-        // the wrist at the lower right, the fingers up to the left, as in the headset
-        val xy = FloatArray(42) { i -> val k = i / 2; if (k == 0) (if (i % 2 == 0) 0.7f else 0.55f) else if (i % 2 == 0) 0.6f - 0.01f * (k % 4) else 0.4f - 0.02f * (k % 4) }
-        val o = Matte.outline(xy, 0.6f, 0.75f)
-        assertEquals(46, o.size)
-        for (k in 0..20) { val x = o[4 + k * 2]; val y = o[5 + k * 2]; assertTrue(x > o[0] && x < o[1] && y < o[2] && y > o[3]) }
-        assertEquals("tangent of the wrist", 0.24f, o[4], 1e-4f); assertEquals(-0.21f, o[5], 1e-4f)
-        assertTrue("the arm", o[1] > 0.24f + 0.12f * Matte.ARM)
+    /** An open hand as it is found in a picture of the headset's camera. */
+    private val openXy = floatArrayOf(0.728f, 0.188f, 0.731f, 0.364f, 0.654f, 0.503f, 0.588f, 0.596f, 0.563f, 0.659f, 0.455f, 0.411f, 0.333f, 0.473f, 0.265f, 0.501f, 0.208f, 0.520f, 0.433f, 0.322f, 0.296f, 0.337f, 0.218f, 0.344f, 0.159f, 0.343f, 0.445f, 0.246f, 0.324f, 0.247f, 0.254f, 0.250f, 0.200f, 0.252f, 0.477f, 0.185f, 0.395f, 0.170f, 0.346f, 0.157f, 0.303f, 0.143f)
+    private val openWorld = floatArrayOf(0.031f, -0.012f, -0.029f, 0.023f, 0.004f, -0.019f, 0.017f, 0.017f, -0.005f, 0.020f, 0.035f, 0.015f, 0.018f, 0.059f, 0.029f, -0.001f, -0.001f, -0.001f, 0.001f, 0.008f, 0.006f, -0.012f, 0.022f, 0.012f, -0.027f, 0.031f, 0.012f, 0.001f, -0.000f, 0.003f, -0.002f, 0.000f, 0.010f, -0.024f, 0.004f, 0.008f, -0.046f, 0.005f, 0.009f, -0.001f, 0.002f, 0.001f, 0.001f, -0.003f, 0.013f, -0.021f, -0.008f, 0.009f, -0.041f, -0.006f, 0.009f, 0.008f, 0.005f, 0.005f, 0.008f, -0.006f, 0.013f, -0.006f, -0.019f, 0.017f, -0.018f, -0.022f, 0.013f)
+
+    @Test fun theSurfaceOfTheHandFollowsTheBones() {
+        val far = HandDepth.metres(openXy, openWorld, 0.6f)
+        val f = Found.of(openXy, openWorld, 0.6f, 0.816667f, far, true, floatArrayOf(0.8f, 0.6f, 0.5f))
+        fun corners() = (0 until shape.count).map { k -> FloatArray(7) { shape.out[k * 7 + it] } }
+        shape.forget(); shape.bend(f, 0f, 0f, 0.03f); val right = corners()
+        assertTrue(right.all { c -> c.all { it.isFinite() } && c[0] > shape.box[0] && c[0] < shape.box[1] && c[1] < shape.box[2] && c[1] > shape.box[3] })
+        // every joint lies inside the hand: corners on all sides of it, and near
+        for (i in 1..20) { val n = right.map { kotlin.math.hypot(it[0] - f.p[i * 3], it[1] - f.p[i * 3 + 1]) }.min(); assertTrue("point $i: $n", n < 0.04f) }
+        // no corner is torn away from its neighbours (the flat end behind the wrist is not shown)
+        val palm = kotlin.math.hypot(f.p[27] - f.p[0], f.p[28] - f.p[1])
+        for (t in shape.index.toList().chunked(3)) for ((a, b) in listOf(t[0] to t[1], t[1] to t[2])) if (right[a.toInt()][6] == 1f && right[b.toInt()][6] == 1f) assertTrue("edge $a $b", kotlin.math.hypot(right[a.toInt()][0] - right[b.toInt()][0], right[a.toInt()][1] - right[b.toInt()][1]) < palm * 0.35f)
+        // the left hand is its mirror image
+        val m = Found(FloatArray(63) { if (it % 3 == 0) -f.p[it] else f.p[it] }, false, f.skin); shape.bend(m, 0f, 0f, 0.03f)
+        corners().forEachIndexed { k, c -> assertEquals(-right[k][0], c[0], 1e-3f); assertEquals(right[k][1], c[1], 1e-3f) }
+        // it goes along with the hand, without a jump
+        shape.forget(); shape.bend(f, 0f, 0f, 0.03f); val x = shape.out[0]; shape.bend(f, 0.1f, 0f, 0.033f); assertTrue(shape.out[0] - x in 0.03f..0.09f)
+        repeat(20) { shape.bend(f, 0.1f, 0f, 0.033f) }; assertEquals(0.1f, shape.out[0] - x, 0.005f)
+        // points on top of each other (a bad guess) still give a surface
+        shape.forget(); shape.bend(Found(FloatArray(63) { if (it % 3 == 2) 0.4f else 0f }, true, f.skin), 0f, 0f, 0.03f); assertTrue(shape.out.all { it.isFinite() })
     }
 
     @Test fun aBackgroundIsAskedForInWords() {
@@ -434,5 +449,19 @@ class ClearTest {
         // a hand in use is followed as before; an empty picture is searched about half as often, and less when warm
         assertEquals(50L, Hands.pause(100, true, 0, false, 0)); assertEquals(200L, Hands.pause(100, false, 2, false, 0))
         assertEquals(400L, Hands.pause(100, false, 9, false, 0)); assertEquals(800L, Hands.pause(100, false, 9, false, 1)); assertEquals(100L, Hands.pause(100, true, 0, false, 1))
+    }
+
+    private val shape by lazy { HandShape(java.io.File("src/main/assets/hand/right.bin").readBytes()) }
+
+    /** Draws hands that were really found, for looking at: -Dhands=folder. */
+    @Test fun handsToLookAt() {
+        val dir = System.getenv("HANDS_TO_LOOK_AT") ?: return
+        java.io.File(dir, "hs.txt").readLines().forEachIndexed { k, l ->
+            val (a, p, w) = l.split('|'); val xy = p.split(',').map { it.toFloat() }.toFloatArray(); val world = w.split(',').map { it.toFloat() }.toFloatArray(); val asp = a.toFloat()
+            for (right in listOf(true, false)) {
+                shape.forget(); shape.bend(Found.of(xy, world, 0.6f, asp, HandDepth.metres(xy, world, 0.6f), right, floatArrayOf(.8f, .6f, .5f)), 0f, 0f, 0.03f)
+                java.io.File(dir, "hs_$k${if (right) "r" else "l"}.txt").writeText(shape.out.joinToString(",") + "\n" + shape.index.joinToString(","))
+            }
+        }
     }
 }

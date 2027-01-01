@@ -115,7 +115,7 @@ class ArActivity : Activity() {
         movie = Movie(this, { aspect = movie.aspect; bar() }, ::say)
         scene.items += listOf(home, dock, keys, places)
         sky = Sky(assets); if (view == 2) sky.show(prefs.sky)
-        renderer = Renderer(scene, sky, ::frame) { c, p, m -> runOnUiThread { surfaces(c, p, m) } }
+        renderer = Renderer(scene, sky, HandShape(assets.open("hand/right.bin").use { it.readBytes() }), ::frame) { c, p, m -> runOnUiThread { surfaces(c, p, m) } }
         gl = GLSurfaceView(this).apply {
             setEGLContextClientVersion(3)
             setEGLConfigChooser(Smooth(if (light) listOf(0) else listOf(4, 2, 0)))

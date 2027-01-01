@@ -35,8 +35,8 @@ class Hands(private val context: Context, private val head: Head, private val on
     @Volatile var one = false; private set
     private val tips = TipTrack(); private val pose = Quat(); private var tipX = 0f; private var tipY = 0f
     private val fa = com.hyperxr.handtracking.OneEuroFilter(3f, 10f); private val fy = com.hyperxr.handtracking.OneEuroFilter(3f, 10f); private var pictureAt = 0L
-    /** The hand, see [Matte.outline], and how far it went since, as tangents. */
-    @Volatile var drawn: FloatArray? = null; private set
+    /** The hand that was found, and how far it went since, as tangents. */
+    @Volatile var drawn: Found? = null; private set
     @Volatile var goneX = 0f; private set
     @Volatile var goneY = 0f; private set
     /** How far away the hand is (metres), measured by its size; 0 = no hand. */
@@ -126,8 +126,11 @@ class Hands(private val context: Context, private val head: Head, private val on
     }
 
     /** Notes where the hand and the arm are and starts to follow it from the picture it was found in. */
-    private fun outline(p: FloatArray, w: Int, h: Int, tan: Float, asp: Float) {
-        val s = Matte.outline(FloatArray(42) { if (it % 2 == 0) p[it] else p[it] * asp }, tan, asp)
+    private fun outline(p: FloatArray, xy: FloatArray, world: FloatArray, side: String?, w: Int, h: Int, tan: Float, asp: Float) {
+        // one look may take a right hand for a left one: the other looks outvote it
+        if (side != null) rights = (rights + if (side == "Right") 1 else -1).coerceIn(-5, 5)
+        tone(p, w, h)
+        val s = Found.of(xy, world, tan, asp, distance, rights >= 0, skin.copyOf())
         val turned = head.rotation == Surface.ROTATION_270
         fun x(i: Int) = p[i * 2] * w
         fun y(i: Int) = p[i * 2 + 1] * h
@@ -137,6 +140,21 @@ class Hands(private val context: Context, private val head: Head, private val on
             val way = if (turned) -1f else 1f
             goneX = tips.dx * way / w * 2 * tan; goneY = -tips.dy * way / w * 2 * tan; drawn = s
         }
+    }
+
+    private var rights = 0; private val skin = floatArrayOf(0.80f, 0.60f, 0.48f)
+    /** The colour of the hand, from the middle of its back or palm. */
+    private fun tone(p: FloatArray, w: Int, h: Int) {
+        if (bytes.size != w * h * 3) return
+        val c = FloatArray(3); var n = 0
+        for (k in intArrayOf(5, 9, 13, 17)) for (t in 1..3) {
+            val x = ((p[0] + (p[k * 2] - p[0]) * t * 0.25f) * w).toInt(); val y = ((p[1] + (p[k * 2 + 1] - p[1]) * t * 0.25f) * h).toInt()
+            if (x !in 0 until w || y !in 0 until h) continue
+            val o = (y * w + x) * 3; val r = (bytes[o].toInt() and 255) / 255f; val g = (bytes[o + 1].toInt() and 255) / 255f; val b = (bytes[o + 2].toInt() and 255) / 255f
+            if (r < g || g < b * 0.8f || r - g < 0.03f || r < 0.12f) continue   // not skin
+            c[0] += r; c[1] += g; c[2] += b; n++
+        }
+        if (n >= 4) for (i in 0..2) skin[i] += (c[i] / n - skin[i]) * 0.3f
     }
 
     private fun fail(t: Throwable) { Log.w("ClearHands", t); problem = "hands: $t"; failed = true; clear(); onFail() }
@@ -197,7 +215,7 @@ class Hands(private val context: Context, private val head: Head, private val on
         val asp = h.toFloat() / w
         var open = false; var x = 0f; var y = 0f; var tip: Palm? = null
         if (p == null) {
-            if (++misses > 2) { seen = false; drawn = null; tips.stop(); distance = 0f; head.ignore(null) }
+            if (++misses > 2) { seen = false; rights = 0; drawn = null; tips.stop(); distance = 0f; head.ignore(null) }
         } else {
             misses = 0
             val xy = FloatArray(42) { if (it % 2 == 0) p[it] else p[it] * asp }
@@ -207,7 +225,7 @@ class Hands(private val context: Context, private val head: Head, private val on
             distance = HandDepth.metres(xy, world, tan); lastDistance = distance
             if (distance in HandDepth.REACH) tip = ray(8) else open = open && logic.holding
             seen = true
-            outline(p, w, h, tan, asp)
+            outline(p, xy, world, side, w, h, tan, asp)
             // the hand moves by itself: the head tracking must not follow it
             head.ignore((0..20).let { i -> floatArrayOf(i.minOf { p[it * 2] } - 0.05f, i.minOf { p[it * 2 + 1] } - 0.05f, i.maxOf { p[it * 2] } + 0.05f, i.maxOf { p[it * 2 + 1] } + 0.05f) })
         }

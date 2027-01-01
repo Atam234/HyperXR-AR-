@@ -13,7 +13,7 @@ made for phones with about 4 GB of memory, including phones without a real gyros
   phone). Holding the headset's button while looking at the window, or Move, makes it go with the look until the next press. The model runs only while something with the colour of skin is in sight.
 - Hand control (`Touch.kt`) can be switched on and off, on the first screen and in the AR view. One stretched finger works like on a touch screen (`Touchscreen`): a tap (the tip leaves where it was held and comes straight back) presses, a swipe scrolls. **Pointing alone must never press**, however long. A pinch counts only from an open hand, because a pointing finger hides the thumb. Between two looks of the model `TipTrack` follows the fingertip in every camera picture.
   The distance of the hand is measured by its size (`HandDepth`), not by a time-of-flight or LiDAR sensor, which most phones do not have; hands out of reach are ignored.
-  The hand is drawn over the windows, cut out on the GPU (`Matte`), anew for the very picture that is shown: colour of skin near the found bones, then joint bilateral upsampling for a clean outline. The bones never decide alone: a shape drawn from them trailed behind as a ghost. Windows get a soft shadow of the hand.
+  The hand is drawn over the windows, see "The hand that is seen".
   Off, no hand is looked for. The code is our own; ideas came from AR-Touch (github.com/erfansn/AR-Touch, Apache 2.0: two fingertips together as a touch, smoothing)
   and SpatialTouch (github.com/Qharny/spartial_touch, MIT: gesture history and hold times). Both use the same MediaPipe hand model.
 - The same colour (`SkinMask.kt`) keeps the hand out of head tracking: on a bare wall it would be nearly all there is to follow.
@@ -46,6 +46,16 @@ still needs a developer account, a private signing key (see `clear/build.gradle.
 safety form and a review by Google, which can say no.
 
 
+## The hand that is seen
+
+MediaPipe finds 21 points of the hand. `HandShape` bends the surface of a whole hand (1360 corners) to them, and `Matte` draws it with a white
+outline. Inside, the camera shows the real skin; where its picture has no skin colour, the surface is lit in the measured colour of the hand. The outline
+comes from the bones and not from colours, so there are no holes. Behind the wrist it fades out.
+
+`assets/hand/right.bin` is `generic-hand/right.glb` of [@webxr-input-profiles/assets](https://github.com/immersive-web/webxr-input-profiles) 1.0.20
+(MIT, copyright 2019 Amazon), rewritten as: "HND1", number of corners and of indices, 25 joints at rest, positions, normals, 4 bones and 4 weights for
+each corner, triangles. The left hand is its mirror image. The licence is in `assets/hand/LICENSE.txt`.
+
 ## Heat
 
 `Heat` reads the battery's temperature and Android's thermal status every ten seconds. From 39 degrees hands are looked for less often; from 42 they rest,
@@ -58,7 +68,7 @@ Windows stand on a cylinder around the user. While a window is moved (Move, or h
 down or lies on a side, `Recline` turns that cylinder with the head, so the window is straight in front of the face; left there, it stays.
 Center, the start, and an open palm do the same at once. Sitting up, Move or Center puts it upright again.
 
-The hand is also cut out of the camera picture over a background (camera off), with a closer, darker edge; Hands off stops that and saves the work.
+The hand is shown over a background (camera off) too; Hands off stops that and saves the work.
 
 ## Apps of the phone
 
